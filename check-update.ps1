@@ -41,6 +41,13 @@ function Find-ExistingInstall {
         (Join-Path ([Environment]::GetFolderPath('Desktop')) 'VoiceType'),
         (Join-Path $env:LOCALAPPDATA 'VoiceType')
     )
+    # Also accept the folder name a downloaded zip unpacks to
+    # (VoiceType-arena-90359eef-voicetype, VoiceType-main, ...), since that is
+    # where many people load the extension from the first time.
+    if ($env:USERPROFILE) {
+        $candidates += Get-ChildItem -Path $env:USERPROFILE -Directory -Filter 'VoiceType*' -ErrorAction SilentlyContinue |
+            ForEach-Object { $_.FullName }
+    }
     foreach ($candidate in $candidates) {
         $manifestPath = Join-Path $candidate 'manifest.json'
         if (-not (Test-Path $manifestPath)) { continue }
@@ -54,12 +61,29 @@ function Find-ExistingInstall {
     return $null
 }
 
+# Raw text, for raw.githubusercontent.com. -UseBasicParsing is required: since
+# the December 2025 Windows update, Invoke-WebRequest without it raises an
+# interactive prompt that would hang a script.
 function Invoke-Web {
     param([string]$Uri, [hashtable]$Headers = @{})
     $previous = $ProgressPreference
     $ProgressPreference = 'SilentlyContinue'
     try {
         return Invoke-WebRequest -Uri $Uri -UseBasicParsing -MaximumRedirection 5 -Headers $Headers
+    }
+    finally {
+        $ProgressPreference = $previous
+    }
+}
+
+# Parsed JSON, for api.github.com. Invoke-RestMethod deserialises the body;
+# Invoke-WebRequest would hand back a string.
+function Invoke-Json {
+    param([string]$Uri, [hashtable]$Headers = @{})
+    $previous = $ProgressPreference
+    $ProgressPreference = 'SilentlyContinue'
+    try {
+        return Invoke-RestMethod -Uri $Uri -MaximumRedirection 5 -Headers $Headers
     }
     finally {
         $ProgressPreference = $previous
@@ -95,24 +119,35 @@ if (Test-Path $stampPath) {
     }
 }
 
+# raw.githubusercontent.com is the quickest route, but some school, work and
+# ISP networks block it while leaving the GitHub API reachable. Fall back to the
+# API and decode the base64 payload.
+$remoteManifest = $null
 try {
-    $remoteManifest = (Invoke-Web $("https://raw.githubusercontent.com/$Repo/$Branch/manifest.json")).Content |
-        ConvertFrom-Json
+    $remoteManifest = (Invoke-Web "https://raw.githubusercontent.com/$Repo/$Branch/manifest.json").Content | ConvertFrom-Json
 }
 catch {
-    Write-Host ''
-    Write-Host "  Could not reach GitHub: $($_.Exception.Message)" -ForegroundColor Yellow
-    Write-Host '  Nothing was changed.' -ForegroundColor DarkGray
-    exit 2
+    try {
+        $uri = "https://api.github.com/repos/$Repo/contents/manifest.json?ref=" + [uri]::EscapeDataString($Branch)
+        $payload = Invoke-Json $uri @{ 'User-Agent' = 'VoiceType-update-check'; 'Accept' = 'application/vnd.github+json' }
+        $decoded = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(($payload.content -replace '\s', '')))
+        $remoteManifest = $decoded | ConvertFrom-Json
+    }
+    catch {
+        Write-Host ''
+        Write-Host "  Could not reach GitHub: $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-Host '  Nothing was changed.' -ForegroundColor DarkGray
+        exit 2
+    }
 }
 
 $remoteVersion = [string]$remoteManifest.version
 
 $remoteCommit = ''
 try {
-    # Invoke-WebRequest already deserialises JSON into .Content on PS 5.1+.
-    $response = Invoke-Web "https://api.github.com/repos/$Repo/commits/$Branch" @{ 'User-Agent' = 'VoiceType-update-check' }
-    $remoteCommit = [string]$response.Content.sha
+    $uri = "https://api.github.com/repos/$Repo/commits/" + [uri]::EscapeDataString($Branch)
+    $response = Invoke-Json $uri @{ 'User-Agent' = 'VoiceType-update-check' }
+    $remoteCommit = [string]$response.sha
 }
 catch {
     $remoteCommit = ''    # rate limited or offline; the version check still stands

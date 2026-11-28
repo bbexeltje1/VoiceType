@@ -77,6 +77,13 @@ function Find-ExistingInstall {
         (Join-Path ([Environment]::GetFolderPath('Desktop')) 'VoiceType'),
         (Join-Path $env:LOCALAPPDATA 'VoiceType')
     )
+    # Also accept the folder name a downloaded zip unpacks to
+    # (VoiceType-arena-90359eef-voicetype, VoiceType-main, ...), since that is
+    # where many people load the extension from the first time.
+    if ($env:USERPROFILE) {
+        $candidates += Get-ChildItem -Path $env:USERPROFILE -Directory -Filter 'VoiceType*' -ErrorAction SilentlyContinue |
+            ForEach-Object { $_.FullName }
+    }
     foreach ($candidate in $candidates) {
         $manifestPath = Join-Path $candidate 'manifest.json'
         if (-not (Test-Path $manifestPath)) { continue }

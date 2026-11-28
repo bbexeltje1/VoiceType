@@ -328,6 +328,25 @@ for (const script of ['update.ps1', 'check-update.ps1']) {
   if (/Expand-Archive/.test(text)) {
     fail(`${script} uses Expand-Archive, which cannot flatten GitHub's wrapper folder`);
   }
+  // Since the December 2025 Windows update, Invoke-WebRequest without
+  // -UseBasicParsing raises an interactive security prompt. A script that hits
+  // it stops dead waiting for a keypress, so every call must pass the switch.
+  // Only real invocations count: a comment that merely mentions the cmdlet is
+  // not a call, so match lines where the word starts the statement.
+  const iwr = text.split(/\r?\n/).filter((line) => /^\s*[\w.$=|{(]\s*.*Invoke-WebRequest\b/.test(line) && !/^\s*#/.test(line));
+  for (const line of iwr) {
+    if (!/-UseBasicParsing/.test(line)) {
+      fail(`${script} calls Invoke-WebRequest without -UseBasicParsing (it would prompt and hang)`);
+    }
+  }
+  // JSON must go through Invoke-RestMethod, which deserialises. Fetching JSON
+  // with Invoke-WebRequest hands back a string, so .sha / .content are empty.
+  if (/Invoke-WebRequest[^\n]*api\.github\.com/.test(text)) {
+    fail(`${script} fetches api.github.com with Invoke-WebRequest instead of Invoke-RestMethod`);
+  }
+  if (/\.Content\.(sha|content)/.test(text)) {
+    fail(`${script} reads a JSON field off .Content, which only works for Invoke-RestMethod`);
+  }
   // update.ps1 must stamp the commit that check-update.ps1 reads.
   if (script === 'update.ps1' && !/\.version/.test(text)) fail('update.ps1 does not write a.version stamp');
   if (script === 'check-update.ps1' && !/\.version/.test(text)) fail('check-update.ps1 does not read the.version stamp');
@@ -336,6 +355,7 @@ if (read('update.ps1').includes('commit=') && !read('check-update.ps1').includes
   fail('the commit stamp written by update.ps1 is never read by check-update.ps1');
 }
 pass('update and check share the same install folder and stamp');
+pass('network calls use -UseBasicParsing and Invoke-RestMethod for JSON');
 
 /* ------------------------------------------------------- background/popup */
 console.log('\npopup.js');
