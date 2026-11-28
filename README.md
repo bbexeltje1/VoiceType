@@ -177,7 +177,22 @@ If the pill expands, you speak, and it stops with **No speech service in this br
 | **Vivaldi, Opera, plain Chromium** | **Does not work.** No Google speech backend |
 | **Firefox** | **Does not work.** Ships with the API disabled |
 
-**The fix is to use Chrome or Edge.** Nothing in the extension can add a speech service — it would mean bundling or calling a transcription API, which needs an account, a key, and would send your audio somewhere other than the browser. VoiceType deliberately does not do that.
+### On-device speech (the Brave route)
+
+Modern Chromium can transcribe **on your own machine** with no speech server at all. VoiceType uses it automatically when a language pack is installed: the pill sets `processLocally`, audio never leaves the computer, and a browser with no speech backend can still dictate.
+
+Open the popup and click **Check my setup**. The **On-device** row tells you which case you are in:
+
+| Row says | Meaning |
+|---|---|
+| `Ready on this device` | Dictation works here, offline. Just use the pill |
+| `A <lang> pack can be downloaded` | Press **Download speech pack** (~60 MB, one time) |
+| `No on-device pack for <lang>` | This language has no local model; try English, or use Chrome |
+| `This browser does not offer on-device speech` | Cloud only — that browser must be Chrome or Edge |
+
+The pack download is explicit and never silent: nothing is fetched until you press the button, and if the browser cannot provide a pack the button says so rather than spinning for ever.
+
+**Otherwise the fix is to use Chrome or Edge.** Nothing in the extension can add a speech service — it would mean bundling or calling a transcription API, which needs an account, a key, and would send your audio somewhere other than the browser. VoiceType deliberately does not do that.
 
 ---
 

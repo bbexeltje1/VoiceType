@@ -71,10 +71,34 @@
     noField: 'Click into a text field first.',
     failed: 'Dictation stopped: %s',
     noSpeech: 'This browser has no speech service. Try Chrome or Edge.',
-    braveNoSpeech: 'Brave turns online speech off. Try Chrome or Edge.'
+    braveNoSpeech: 'Brave has no speech service. Chrome and Edge both do.',
+    localReady: 'Using on-device speech — nothing leaves this computer.',
+    localNeeded: 'On-device speech is not set up yet — open VoiceType settings.',
+    localUnavailable: 'On-device speech is unavailable for this language.'
   });
 
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  /*
+   * On-device speech (Chrome 139+, rolled out in Brave 1.100.58+). It runs on
+   * the user's own machine and never contacts a speech server, which is the
+   * only thing that works in a browser with no speech backend - the exact
+   * situation Brave users were in. Detection is deliberately conservative:
+   *
+   *  - available() can answer 'downloadable' and install() can then hang for
+   *    ever because the build has no model pipeline (brave-browser#55414 says
+   *    this outright). So a pack is only trusted once available() returns
+   *    'available'; 'downloadable' is offered as a deliberate opt-in.
+   *  - processLocally must be a real prototype member, or the assignment is
+   *    silently ignored and audio goes to the network instead.
+   */
+  const AVAILABLE_FN = Recognition && (Recognition.available || Recognition.webkitAvailable);
+  const INSTALL_FN = Recognition && (Recognition.install || Recognition.webkitInstall);
+  const supportsLocal = Boolean(
+    Recognition &&
+    AVAILABLE_FN &&
+    INSTALL_FN &&
+    ('processLocally' in (Recognition.prototype || {}))
+  );
 
   /* ======================================================================= *
    *  2. State
@@ -129,6 +153,10 @@
   let serviceProvenDead = false;
   /** Last recognizer error code, so the console names the real cause. */
   let lastErrorName = '';
+  /** 'unknown' | 'available' | 'downloadable' | 'downloading' | 'unavailable' */
+  let localSpeech = 'unknown';
+  /** Words required for an on-device install, kept so the popup can offer it. */
+  let localLang = '';
   let releasedMicForNetwork = false;
 
   /* --- Audio ------------------------------------------------------------- */
@@ -1190,13 +1218,62 @@
         navigator.onLine, String(Boolean(navigator.brave))
       );
       serviceProvenDead = true;
-      notice(navigator.brave ? COPY.braveNoSpeech : COPY.networkDead, 6000);
+      // What to say depends on whether this build HAS on-device speech.
+      if (supportsLocal && localSpeech !== 'available') {
+        notice(COPY.localNeeded, 6500);   // the pack exists but is not installed
+      }
+      else if (navigator.brave) {
+        notice(COPY.braveNoSpeech, 6500);
+      }
+      else {
+        notice(COPY.networkDead, 6000);
+      }
       stopSession({ silent: true });
       return;
     }
 
     notice(COPY.network, 2600);
     restartDelay = Math.min(restartDelay * 2, 8000);
+  }
+
+  /**
+   * Asks the browser whether on-device speech is ready for a language, and
+   * caches the answer. Never throws: an unsupported build simply reports
+   * 'unavailable', and a slow answer cannot be allowed to block dictation, so
+   * callers must treat 'unknown' as "not ready yet".
+   */
+  function probeLocalSpeech(lang) {
+    if (!supportsLocal) {
+      localSpeech = 'unavailable';
+      return Promise.resolve(localSpeech);
+    }
+    const wanted = lang || sessionLanguage || navigator.language || 'en-US';
+    localLang = wanted;
+    let probe;
+    try {
+      probe = AVAILABLE_FN.call(Recognition, { langs: [wanted], processLocally: true });
+    } catch {
+      localSpeech = 'unavailable';
+      return Promise.resolve(localSpeech);
+    }
+    return Promise.resolve(probe).then(
+      (status) => {
+        // The spec's enum, plus a defensive default for an unexpected value.
+        localSpeech = ['available', 'downloadable', 'downloading', 'unavailable'].includes(status)
+          ? status
+          : 'unavailable';
+        return localSpeech;
+      },
+      () => {
+        localSpeech = 'unavailable';
+        return localSpeech;
+      }
+    );
+  }
+
+  /** Whether this session should ask the recognizer to stay on the device. */
+  function shouldUseLocal() {
+    return supportsLocal && localSpeech === 'available';
   }
 
   function buildRecognition() {
@@ -1211,6 +1288,20 @@
     rec.interimResults = true;
     rec.maxAlternatives = 1;
     if (sessionLanguage) rec.lang = sessionLanguage; // '' → browser default
+
+    /*
+     * Stay on the device when a pack is installed. Without this, a browser with
+     * no speech backend (Brave before its on-device rollout) starts the
+     * recognizer and instantly fails with 'network'. With it, audio is
+     * transcribed locally and no service is involved at all.
+     */
+    if (shouldUseLocal()) {
+      try {
+        rec.processLocally = true;
+      } catch {
+        /* a build that rejects the property simply uses its default */
+      }
+    }
 
     rec.onstart = () => {
       restartDelay = RESTART_DELAY; // a clean start resets the backoff
@@ -1388,6 +1479,14 @@
       notice(navigator.brave ? COPY.braveNoSpeech : COPY.networkDead, 6000);
       return;
     }
+
+    /*
+     * Kick off the on-device probe, but never wait for it: it is a promise and
+     * dictation must start on the click. A fast answer is used by this session;
+     * a slow one applies from the next, which is why probeLocalSpeech runs on
+     * load as well.
+     */
+    if (supportsLocal && localSpeech === 'unknown') probeLocalSpeech();
 
     focusFieldForSession();
     captureAnchor();
@@ -1758,6 +1857,13 @@
   function boot() {
     readPersistedPreference(); // also loaded early, before any focus event
     bindGlobalListeners();
+
+    /*
+     * Ask about on-device speech before the first click, so a ready pack is
+     * used immediately and a downloadable one can be offered in the popup
+     * instead of failing into a network error the user cannot act on.
+     */
+    if (supportsLocal) probeLocalSpeech();
 
     // A field may already be focused: autofocus, restored tab, SPA route.
     const active = document.activeElement;

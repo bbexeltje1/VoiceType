@@ -32,7 +32,9 @@ const check = (name, cond, got) => results.push({ name, ok: !!cond, got });
 
   const brave = (body.match(/braveNoSpeech:\s*'([^']+)'/) || [])[1] || '';
   check('Brave gets its own message', /brave/i.test(brave), brave);
-  check('the Brave message is actionable', /chrome or edge/i.test(brave), brave);
+  check('the Brave message names a browser that works', /chrome and edge|chrome or edge/i.test(brave), brave);
+  check('the Brave message does not promise a toggle that may not exist',
+    !/turn on|enable/i.test(brave), brave);
 
   const retry = (body.match(/\bnetwork:\s*'([^']+)'/) || [])[1] || '';
   check('a single failure still says it is retrying', /retry/i.test(retry), retry);
@@ -45,8 +47,13 @@ check('Brave is detected via navigator.brave', /navigator\.brave/.test(src));
 {
   const limit = Number((src.match(/NETWORK_FAILURE_LIMIT = (\d+)/) || [])[1]);
   check('a bounded retry limit exists', Number.isFinite(limit) && limit > 0 && limit < 10, limit);
-  check('the limit ends the session instead of retrying forever',
-    /networkFailures >= NETWORK_FAILURE_LIMIT[\s\S]{0,700}?stopSession\(\{ silent: true \}\)/.test(src));
+  const deadBranch = src.match(/serviceProvenDead = true;([\s\S]{0,700}?)stopSession\(\{ silent: true \}\)/);
+  check('the limit ends the session instead of retrying forever', Boolean(deadBranch));
+  const body = deadBranch ? deadBranch[1] : '';
+  check('the verdict consults on-device availability before blaming the network',
+    /supportsLocal/.test(body), body.trim().slice(0, 80));
+  check('a downloadable pack is reported as "not set up", not as a network fault',
+    /localNeeded/.test(body), body.trim().slice(0, 80));
 }
 
 /* --- service-not-allowed is not blamed on the microphone ------------------- */
@@ -63,6 +70,24 @@ check('Brave is detected via navigator.brave', /navigator\.brave/.test(src));
 /* --- the diagnostic names the actual error code ---------------------------- */
 check('the console diagnostic includes the last error code',
   /lastErrorName/.test(src) && /last error: %s/.test(src));
+
+/* --- on-device speech: the only path that needs no server ------------------ */
+{
+  check('on-device capability is feature-detected, not assumed',
+    /'processLocally' in \(Recognition\.prototype/.test(src));
+  check('availability is queried before an on-device session is claimed',
+    /AVAILABLE_FN\.call/.test(src) && /processLocally: true/.test(src));
+  check('a pack is only trusted when available() says "available"',
+    /localSpeech === 'available'/.test(src));
+  check('processLocally is set on the recognizer',
+    /rec\.processLocally = true/.test(src));
+  check('the probe runs before the first click',
+    /if \(supportsLocal\) probeLocalSpeech\(\);/.test(src));
+  check('a slow probe never blocks the click',
+    !/await probeLocalSpeech/.test(src));
+  check('install() is never called from the page itself',
+    !/INSTALL_FN\.call|INSTALL_FN\(/.test(src));
+}
 
 /* --- the extension stays network-free and permission-light ----------------- */
 check('content.js makes no network request',

@@ -7,8 +7,9 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 const src = fs.readFileSync(path.join(root, 'speech-test.js'), 'utf8');
+const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
 
-function makeDom({ hasApi = true } = {}) {
+function makeDom({ hasApi = true, localApi = false, localStatus = "unavailable" } = {}) {
   const els = {};
   for (const id of ['status', 'detail', 'run']) {
     els[id] = { id, textContent: '', className: '', disabled: false,
@@ -24,6 +25,11 @@ function makeDom({ hasApi = true } = {}) {
     };
     box.last = self;
     return self;
+  }
+  if (localApi) {
+    Rec.prototype.processLocally = false;
+    Rec.available = () => Promise.resolve(localStatus);
+    Rec.install = () => Promise.resolve(true);
   }
   const win = { SpeechRecognition: hasApi ? Rec : undefined,
                 webkitSpeechRecognition: hasApi ? Rec : undefined };
@@ -106,6 +112,26 @@ const check = (name, cond, got) => results.push({ name, ok: !!cond, got });
   const { els } = makeDom();
   check('shows API presence', /Speech API present: yes/.test(els.detail.textContent), els.detail.textContent);
   check('shows online state', /Online: yes/.test(els.detail.textContent), els.detail.textContent);
+  check('reports on-device support', /On-device speech:/.test(els.detail.textContent), els.detail.textContent);
+}
+
+// 10. on-device: a browser WITH the local API is reported as available
+{
+  const { els, box } = makeDom({ localApi: true, localStatus: 'available' });
+  await tick();
+  check('on-device "available" is reported', /On-device speech: available/.test(els.detail.textContent), els.detail.textContent);
+
+  els.run.onclick();
+  box.last.fire('error', { error: 'network' });
+  check('a network failure points at the on-device fix',
+    /on-device speech may still work/i.test(els.detail.textContent), els.detail.textContent);
+}
+
+// 11. on-device: without the API the page says it is not offered
+{
+  const { els } = makeDom({ localApi: false });
+  check('missing on-device API is stated plainly',
+    /On-device speech: unsupported/.test(els.detail.textContent), els.detail.textContent);
 }
 
 let failed = 0;

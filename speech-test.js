@@ -19,6 +19,18 @@ const runButton = document.getElementById('run');
 
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
 
+/*
+ * On-device speech is the one path that needs no server. It must be reported
+ * separately from the cloud path, because "cloud is broken" and "on-device is
+ * ready" are both true at once in a browser like Brave, and only the second
+ * one decides whether dictation can work.
+ */
+const LOCAL_API = Recognition && (Recognition.available || Recognition.webkitAvailable);
+const INSTALL_API = Recognition && (Recognition.install || Recognition.webkitInstall);
+const supportsLocal = Boolean(
+  LOCAL_API && INSTALL_API && ('processLocally' in (Recognition.prototype || {}))
+);
+
 /** Chrome's own wording, so the message cannot be mistaken for a page error. */
 const OUTCOMES = {
   network: 'Chrome cannot reach its speech service.',
@@ -35,16 +47,40 @@ function show(tone, headline, detail) {
   if (detail) detailEl.textContent = detail;
 }
 
+let localStatus = supportsLocal ? 'checking' : 'unsupported';
+let localLang = '';
+
 function facts(extra) {
   const rows = [
     `Speech API present: ${Recognition ? 'yes' : 'no'}`,
     `Online: ${navigator.onLine ? 'yes' : 'no'}`,
+    `On-device speech: ${localStatus}${localLang ? ` (${localLang})` : ''}`,
     `Browser: ${navigator.userAgent}`
   ];
   if (navigator.brave) rows.push('Brave detected: yes');
   if (extra) rows.push(extra);
   return rows.join('\n');
 }
+
+/** Asks the browser whether a local pack is ready. Never blocks the page. */
+function probeLocal() {
+  if (!supportsLocal) return;
+  const lang = navigator.language || 'en-US';
+  localLang = lang;
+  let probe;
+  try {
+    probe = LOCAL_API.call(Recognition, { langs: [lang], processLocally: true });
+  } catch {
+    localStatus = 'unavailable';
+    return;
+  }
+  Promise.resolve(probe).then(
+    (status) => { localStatus = status; detailEl.textContent = facts(); },
+    () => { localStatus = 'unavailable'; detailEl.textContent = facts(); }
+  );
+}
+
+probeLocal();
 
 if (!Recognition) {
   show('bad', 'This browser has no speech recognition at all.',
@@ -108,7 +144,12 @@ runButton.addEventListener('click', () => {
       return;
     }
     if (message) {
-      finish('bad', message, `Error code: ${code}`);
+      // A network failure is the one case where on-device speech changes the
+      // verdict: no server needed means this browser can still dictate.
+      const tail = code === 'network' && supportsLocal
+        ? 'On-device speech may still work here. Open the VoiceType popup and check "On-device".'
+        : '';
+      finish('bad', message, `Error code: ${code}${tail ? '\n\n' + tail : ''}`);
       return;
     }
     finish('bad', `Dictation failed (${code}).`, `Error code: ${code}`);
