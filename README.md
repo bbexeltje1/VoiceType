@@ -47,15 +47,14 @@ Nothing else is required. There is no `package.json`, no bundler, no transpiler,
 An unpacked extension cannot update itself. Chrome's automatic extension updates only apply to extensions published in the Web Store, and an extension cannot poll GitHub from the pages you visit — that would mean asking for permission to fetch arbitrary URLs on every site, which this extension deliberately does not do. So the update path is two small scripts:
 
 ```powershell
-# once, after downloading:
-cd $env:USERPROFILE\VoiceType
+# run this from wherever the downloaded folder is - it finds your install
 powershell -ExecutionPolicy Bypass -File .\update.ps1
 
 # later, whenever you want the latest:
 .\update.ps1
 ```
 
-`update.ps1` downloads the branch, verifies the new `manifest.json`, and replaces the files **in place**. Then reload:
+`update.ps1` downloads the branch, verifies the new `manifest.json`, and replaces the files **in place** — no `git pull`, no re-downloading, no re-adding the extension. Then reload:
 
 1. `chrome://extensions`
 2. click ↻ on VoiceType
@@ -67,7 +66,20 @@ To see whether there is anything to install:
 .\check-update.ps1
 ```
 
-It prints the installed and remote versions plus commit stamps, and exits `1` when an update is available — useful for chaining (`if (check-update.ps1) { update.ps1 }`).
+It prints the installed and remote versions plus commit stamps, and exits `1` when an update is available:
+
+```powershell
+.\check-update.ps1; if ($LASTEXITCODE -eq 1) { .\update.ps1 }
+```
+
+That is a one-line "update if needed". If `raw.githubusercontent.com` is blocked on your network, both scripts fall back to the GitHub API automatically.
+
+**After the very first install, reload Chrome once.** If you loaded the extension from a downloaded folder such as `VoiceType-arena-90359eef-voicetype`, the first `update.ps1` run copies it to `%USERPROFILE%\VoiceType` and Chrome needs to be pointed at that new folder one time:
+
+1. `chrome://extensions` → **Remove** the old entry
+2. **Load unpacked** → `C:\Users\<you>\VoiceType`
+
+From then on the path never changes, so this does not happen again.
 
 **Why the folder path matters.** Chrome identifies an unpacked extension by the folder it was loaded from, not by its name. If an update unpacked to `VoiceType-main` or `VoiceType-arena-1a2b3c` while Chrome had `VoiceType`, Chrome would see a *new* extension — you would lose the toolbar pin **and the microphone permissions you granted per site**. `update.ps1` therefore reuses the existing install folder wherever it finds it, unzips GitHub's wrapper folder away, and never deletes anything it did not ship.
 

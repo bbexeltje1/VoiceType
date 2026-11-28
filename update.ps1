@@ -78,10 +78,16 @@ function Find-ExistingInstall {
         (Join-Path $env:LOCALAPPDATA 'VoiceType')
     )
     # Also accept the folder name a downloaded zip unpacks to
-    # (VoiceType-arena-90359eef-voicetype, VoiceType-main, ...), since that is
-    # where many people load the extension from the first time.
-    if ($env:USERPROFILE) {
-        $candidates += Get-ChildItem -Path $env:USERPROFILE -Directory -Filter 'VoiceType*' -ErrorAction SilentlyContinue |
+    # (VoiceType-arena-90359eef-voicetype, VoiceType-main, ...). Zips land in
+    # Downloads by default, so look there and on the Desktop too. Finding the
+    # folder means the update happens in place and Chrome needs no changes.
+    $searchRoots = @(
+        $env:USERPROFILE,
+        (Join-Path $env:USERPROFILE 'Downloads'),
+        ([Environment]::GetFolderPath('Desktop'))
+    ) | Where-Object { $_ -and (Test-Path $_) }
+    foreach ($searchRoot in $searchRoots) {
+        $candidates += Get-ChildItem -Path $searchRoot -Directory -Filter 'VoiceType*' -ErrorAction SilentlyContinue |
             ForEach-Object { $_.FullName }
     }
     foreach ($candidate in $candidates) {
