@@ -153,6 +153,8 @@
   /* --- Recognition ------------------------------------------------------- */
   let recognition = null;
   let transcript = '';     // finished phrases accumulated across restarts
+  /** The phrase still marked interim; kept so a session that never finalises still inserts. */
+  let interimTranscript = '';
   let lastEndAt = 0;
   let lastStartAt = 0;
   let restartTimer = 0;
@@ -192,6 +194,7 @@
   let stopButton = null;
   let bars = [];
   let noticeEl = null;
+  let liveEl = null;
   let noticeTimer = 0;
   let lastNoticeAt = 0;
   let lastPointerDownAt = 0;
@@ -477,6 +480,25 @@
       resizeObserver = null;
       buildUi();
     }
+  }
+
+  /**
+   * Draw the phrase being heard, so silence and a broken engine look different.
+   * The text is capped: a runaway interim would otherwise grow the shadow DOM
+   * on every keystroke of speech.
+   */
+  function showLiveWords(text) {
+    if (!shadow) return;
+    if (!liveEl) {
+      liveEl = document.createElement('span');
+      liveEl.className = 'vt-live';
+      liveEl.setAttribute('aria-hidden', 'true');
+      shadow.appendChild(liveEl);
+    }
+    const trimmed = text.replace(/\s+/g, ' ').trim();
+    const tail = trimmed.length > 90 ? `…${trimmed.slice(-89)}` : trimmed;
+    liveEl.textContent = tail;
+    liveEl.classList.toggle('is-on', Boolean(tail));
   }
 
   function setStatus(text) {
@@ -1384,6 +1406,17 @@
           if (phrase) transcript = appendPhrase(transcript, phrase);
           burst += 0.55;
         } else {
+          /*
+           * Interim results are kept, not just counted.
+           *
+           * The on-device recognizer frequently ends a session with everything
+           * still marked interim: stop(), abort(), a restart or a page event
+           * can all end the phrase before it is finalised. Discarding interim
+           * text meant the words existed, were displayed as rhythm, and were
+           * then thrown away - "I spoke nine times and got nothing".
+           */
+          const draft = alternative.transcript.trim();
+          if (draft) interimTranscript = draft;
           burst += 0.18;
         }
       }
@@ -1391,6 +1424,7 @@
         networkFailures = 0;   // the service answered: it is reachable
         serviceProvenDead = false;
       }
+      if (state === State.RECORDING) showLiveWords(interimTranscript || transcript);
       if (burst && state === State.RECORDING) cadence = Math.min(1, cadence + burst);
     };
 
@@ -1548,6 +1582,7 @@
     captureAnchor();
 
     transcript = '';
+    interimTranscript = '';
     audioFallbackNoticed = false;
     networkFailures = 0;
     releasedMicForNetwork = false;
@@ -1628,8 +1663,14 @@
     closeMicrophone();
     stopWaveLoop();
 
-    const text = transcript.trim();
+    /*
+     * Prefer the finalized transcript. If the engine never finalized - which
+     * happens routinely on-device - use the last interim phrase instead. Words
+     * the user can see on screen must never be silently dropped.
+     */
+    const text = (transcript.trim() || interimTranscript.trim());
     transcript = '';
+    interimTranscript = '';
 
     let inserted = false;
     if (text) {
@@ -1637,6 +1678,7 @@
       if (!inserted && !silent) notice(COPY.insertFailed);
     }
 
+    showLiveWords('');
     renderBars(ENVELOPE.map(() => 0));
     state = State.VISIBLE;
     host.dataset.state = State.VISIBLE;

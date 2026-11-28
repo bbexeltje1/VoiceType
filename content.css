@@ -429,6 +429,43 @@
   transform: translateY(0) scale(1);
 }
 
+/*
+ * The phrase currently being heard, under the capsule. Silence and a dead
+ * engine look identical without it, which is exactly how a user ends up talking
+ * nine times without knowing nothing is being captured.
+ */
+.vt-live {
+  position: absolute;
+  top: calc(var(--vt-height) + 6px);
+  right: 4px;
+  max-width: min(300px, calc(100vw - 24px));
+  box-sizing: border-box;
+  padding: 5px 9px;
+  border-radius: 9px;
+  background: var(--vt-notice-bg);
+  color: var(--vt-notice-fg);
+  font: 500 11px/1.35 inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  transform: translateY(-3px);
+  transition: opacity 140ms ease, transform 140ms ease;
+  pointer-events: none;
+}
+
+.vt-live.is-on { opacity: 1; transform: translateY(0); }
+
+:host([data-dock="above"]) .vt-live {
+  top: auto;
+  bottom: calc(var(--vt-height) + 6px);
+  transform: translateY(3px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vt-live { transition: none; }
+}
+
 /* Screen-reader-only status text (never visually rendered). */
 .vt-sr {
   position: absolute;
