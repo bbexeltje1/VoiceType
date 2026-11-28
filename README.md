@@ -98,6 +98,16 @@ Then `Load unpacked` → `C:\Users\<you>\VoiceType`. From then on `git pull` in 
 
 Load the folder **before** typing `git pull` the first time if you want to keep your permissions — loading a different path is a different extension.
 
+### Pinning a release
+
+`v1.1.0` is tagged. To stay on a fixed version instead of following the branch:
+
+```powershell
+.\update.ps1 -Branch v1.1.0
+```
+
+Then updates only happen when you ask for a newer tag. See [CHANGELOG.md](CHANGELOG.md) for what changed.
+
 ### Requirements
 
 - **Git for Windows** — <https://git-scm.com/download/win>. `update.ps1` says so plainly and exits if it is missing.
