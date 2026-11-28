@@ -1,1 +1,131 @@
 # VoiceType
+
+**Dictate into any text field on the web.** Click into a chat box, tap the floating mic, speak, tap stop — your words appear at the caret, ready for you to send.
+
+A Manifest V3 Chrome extension with **zero build step, zero dependencies, and zero API keys**. Pure Vanilla ES6+, HTML and CSS: load the folder in `chrome://extensions` and it runs.
+
+---
+
+## Load it in Chrome (3 steps)
+
+1. Open **`chrome://extensions`** and switch on **Developer mode** (top right).
+2. Click **Load unpacked** and select this `VoiceType` folder (the one containing `manifest.json`).
+3. Open any site, click into a text box — the mic pill appears above its bottom-right corner. Tap it and speak. **Alt + Shift + S** toggles dictation from anywhere.
+
+> Chrome needs microphone access. The first time you record, allow the permission prompt for that site. Voice input uses Chrome's built-in Web Speech service, so it works everywhere Chrome itself does — no account, no key, nothing leaves the browser.
+
+---
+
+## Folder tree
+
+```
+VoiceType/
+├── manifest.json          Manifest V3: permissions, command, content script
+├── background.js          Service worker: relays Alt+Shift+S to the active tab
+├── content.js             State machine, Web Speech engine, waveform, insertion, Shadow DOM UI
+├── content.css            Apple-inspired frosted-glass styles, isolated inside the shadow root
+├── popup.html             Language selector (Auto / en-US / nl-NL / …), self-contained styles
+├── popup.js               Persists the language and applies it live to open tabs
+├── icons/
+│   ├── icon16.png         Optical 3-bar mark, drawn for 16px
+│   ├── icon48.png         Full 7-bar envelope
+│   └── icon128.png        Full 7-bar envelope
+├── .dev/
+│   └── check.mjs          Static checks: manifest, CSS syntax, geometry, dead code
+└── README.md
+```
+
+Nothing else is required. There is no `package.json`, no bundler, no transpiler, and no network dependency at runtime.
+
+---
+
+## How it behaves
+
+### The pill, in four states
+
+| State | What you see | What happens |
+|---|---|---|
+| `idle` | Nothing | A text field must have focus first |
+| `visible` | 32px frosted circle with a mic | Docked to the field; tracks layout shifts, scrolling and resizes |
+| `recording` | 96px capsule: 7 bars + one stop button | Mic analyses your voice; bars react at 60fps |
+| `finishing` | Capsule dims | Waits up to 350ms for the final phrase, then inserts |
+
+Clicking the mic **morphs** the circle into the capsule in 220ms on `cubic-bezier(0.22, 1, 0.36, 1)`. The capsule hangs off the same right-hand edge, so the monogrammed corner never moves and nothing else on screen shifts.
+
+### Where it docks
+
+The pill is placed by trying candidates in order and keeping the first that fits the viewport:
+
+1. **Above the field**, flush with its right edge and inset 8px — used for single-line inputs and for composers near the bottom of the screen, so it never covers the text or the send button.
+2. **Below the field** when there is no room above.
+3. **Inside the field's bottom-right corner** (8px inset) for tall editors with room to spare.
+
+A `ResizeObserver` on the field, a passive capture-phase `scroll` listener and `resize` keep it glued during layout shifts, with corrections coalesced to one per animation frame.
+
+### Focus is never stolen
+
+Every pointer interaction on the pill runs on `mousedown` + `event.preventDefault()`, so the caret stays in the chat box. At the moment you press the mic, VoiceType snapshots the field, the `selectionStart`/`selectionEnd`, or the live `Range` (snapped to a text node for `contentEditable`), plus the characters immediately either side of the caret. Right before insertion it restores that exact selection, then writes.
+
+### Insertion that frameworks actually see
+
+- **`<input>` / `<textarea>`** — `setRangeText()` (native undo preserved), caret moved to the end of the new text, then a bubbling `InputEvent('input', { inputType: 'insertText' })` and a `change` event.
+- **`contentEditable`** (ChatGPT, Claude, Gemini, Slack, Discord, WhatsApp, X) — the saved `Range` is restored, the editable is focused, and `document.execCommand('insertText')` performs the insertion so ProseMirror/Lexical/Slate models and the browser's undo stack stay coherent. If it refuses, a `Range.insertNode` + `InputEvent` fallback runs instead.
+- **Spacing** — exactly one space is added on a side only when that side's neighbour is not already whitespace, so you never get `"Hello  world"` or `"Hello,world"`.
+- **Never sends.** No Enter key is synthesised, no send button is clicked. The text waits in the box for you.
+- **React/Vue** — `setRangeText` bypasses React's instance value setter, so the value is re-stamped through the native prototype setter before events fire. That is what lets React's change detection notice the edit.
+
+### Microphone + recognition, and what happens when they conflict
+
+`SpeechRecognition` runs with `continuous = true` and `interimResults = true`. In parallel, `getUserMedia` feeds a Web Audio `AnalyserNode` (`fftSize = 64`, `smoothingTimeConstant = 0.8`) that drives the seven bars through the centre-weighted envelope `[0.45, 0.75, 1.0, 0.85, 1.0, 0.75, 0.45]`, settling to 3px dots in silence.
+
+On Windows — and on some other Chrome configurations — the microphone cannot be opened twice, so the recogniser reports `audio-capture`. VoiceType then:
+
+1. Releases its own `MediaStream` immediately (calling `track.stop()` on every track) so the recogniser keeps the device.
+2. Drives the same bars from real speech-cadence events — `onsoundstart`, `onspeechstart`, interim `onresult` bursts, `onspeechend` — via the same renderer, so dictation never stalls and the animation never lies about whether you are being heard.
+
+Other failures are handled the same way: `network` shows a quiet notice and backs off before retrying, `no-speech` and premature `onend` auto-restart the recogniser, `language-not-supported` falls back to the browser default, and `not-allowed` ends the session cleanly.
+
+### Stopping is instant
+
+Pressing stop transitions to `finishing`, calls `recognition.stop()` to request a final flush, and finalises on the first of: the recogniser's `onend`, or a **350ms** safety timer. `finalizeSession` is idempotent, so the two paths can race harmlessly. Then the audio tracks are closed, the transcript is inserted once, and the capsule morphs back to the mic.
+
+### Language
+
+The popup stores a preference in `chrome.storage.local`. **Auto** leaves `SpeechRecognition.lang` unset so Chrome uses the browser/OS default; any specific tag (e.g. `nl-NL`) is canonicalised with `Intl.getCanonicalLocales` and applied. Open tabs hear the change through `chrome.storage.onChanged` and restart an in-flight session with the new language, so nothing needs reloading.
+
+### Shortcut
+
+`Alt + Shift + S` (`chrome://extensions/shortcuts` to rebind) is handled by the service worker and broadcast to every frame. Exactly one frame acts: the one that owns keyboard focus, or the top frame when focus is in browser chrome — it then picks the most plausible field (large, lower on the page, editable) and starts. A second press stops and inserts.
+
+---
+
+## Design notes
+
+- **One shadow root, zero leakage.** All UI is inside a custom element's shadow root; `content.css` cannot reach the page and the page cannot reach it. The stylesheet is a `chrome-extension://` `<link>` declared in `web_accessible_resources` — no fetch, no inlined CSS blob, no page CSP exposure.
+- **Theme-aware, not just OS-aware.** The pill samples the composited background behind the field (walking the ancestor stack with alpha compositing) and picks a light or dark palette. `prefers-color-scheme` is the fallback until a sample exists, and `prefers-contrast` swaps frost for an opaque surface.
+- **Cheap by construction.** One `requestAnimationFrame` loop that only exists during recording, two CSS custom properties per bar per frame, no work at all while idle. `prefers-reduced-motion` is honoured throughout.
+- **Failures are spoken, not silent.** Short messages appear in a small pill under the control ("Microphone access is blocked for this site", "Speech service unreachable — retrying…"), and a polite live region mirrors status for screen readers.
+
+---
+
+## Verify it
+
+The static checker needs nothing installed:
+
+```bash
+node .dev/check.mjs
+```
+
+It validates the manifest schema and every referenced file, catches orphaned files, inline-script CSP violations, unbalanced CSS, duplicate transition targets, undeclared custom properties, and the capsule geometry contract between `content.js` and `content.css` (`12 + 50 + 6 + 22 + 6 = 96px`), then runs a scope-aware scan of `content.js` for undefined identifiers, dead functions and debugging leftovers.
+
+---
+
+## Privacy
+
+Audio is processed by Chrome's own speech service, exactly as Chrome's built-in voice typing is. VoiceType itself has no servers, sends no analytics, and stores nothing but your language preference in local extension storage. The only permissions requested are `storage` (for that preference), `activeTab` (for the shortcut) and content-script access to pages so the pill can appear next to text fields.
+
+---
+
+## License
+
+MIT.
