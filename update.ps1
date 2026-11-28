@@ -1,258 +1,254 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Installs or updates the VoiceType Chrome extension from GitHub.
+    Updates the VoiceType Chrome extension in place with git pull.
 
 .DESCRIPTION
-    Downloads the extension straight from the repository, replaces the installed
-    copy in place, and verifies the manifest before telling you how to reload.
+    Runs git in the folder Chrome already has loaded, so the extension updates
+    without being removed, re-added or re-pinned. Chrome keys an unpacked
+    extension to its folder path, so as long as the path stays the same the
+    toolbar pin and the per-site microphone permissions survive every update.
 
-    Two things this script is careful about:
+    A folder that came from a zip download is not a git checkout yet. The first
+    run converts it in place: git init, attach the remote, fetch, then check the
+    branch out over the downloaded files. Every run after that is a plain
+    git pull.
 
-    1. The install folder path stays stable across updates. Chrome identifies an
-       unpacked extension by the folder it was loaded from, NOT by its name. If
-       an update unpacked to "VoiceType-main" or "VoiceType-arena-1a2b3c" while
-       Chrome had "VoiceType", Chrome would treat it as a brand new extension
-       and you would lose the toolbar pin and the microphone permissions you
-       granted per site. So the script reuses the existing folder it finds.
-
-    2. It never deletes anything it did not install. It copies the files the
-       archive contains, then removes only files that earlier versions of
-       VoiceType shipped and this one no longer does.
-
-    Re-run the same script to update. That is the whole update mechanism.
-
-.PARAMETER Repo
-    GitHub repository, "owner/name".
+.PARAMETER Remote
+    Repository URL.
 
 .PARAMETER Branch
-    Branch or tag to install from. Use a tag (e.g. v1.1.0) to pin a release.
+    Branch to track.
 
 .PARAMETER Dest
-    Install folder. When omitted, an existing VoiceType install is reused, or
-    "$env:USERPROFILE\VoiceType" is used for a first install.
+    Folder that holds manifest.json. Defaults to the folder this script sits in,
+    which is the folder you downloaded and loaded into Chrome.
 
-.PARAMETER NoOpen
-    Do not open the install folder in Explorer.
+.PARAMETER Reset
+    Throw away local edits and hard-reset to the branch. Without it, an update
+    that would overwrite local changes stops and says so instead of guessing.
 
 .EXAMPLE
     .\update.ps1
-    Install or update in place.
 
 .EXAMPLE
-    .\update.ps1 -Branch v1.1.0
-    Install a specific released version.
+    .\update.ps1 -Reset
+    Force the folder back to exactly what the branch contains.
 
 .NOTES
-    Chrome does not support self-updating unpacked extensions, and an extension
-    cannot poll GitHub from your pages without permission to fetch arbitrary
-    URLs on every site you visit. This script is therefore the update path.
-    Auto-update only exists for store-published extensions.
+    Requires Git for Windows: https://git-scm.com/download/win
+    Chrome cannot self-update an unpacked extension, and the extension itself
+    cannot watch GitHub without permission to fetch arbitrary URLs on every site
+    you visit. This script is the update path.
 #>
 
 [CmdletBinding()]
 param(
-    [string]$Repo   = 'bbexeltje1/VoiceType',
+    [string]$Remote = 'https://github.com/bbexeltje1/VoiceType.git',
     [string]$Branch = 'arena/90359eef-voicetype',
     [string]$Dest,
-    [switch]$NoOpen
+    [switch]$Reset
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+# Never let git stop for credentials or an editor: a script that waits on a
+# prompt looks exactly like a script that hung.
+$env:GIT_TERMINAL_PROMPT = '0'
+$env:GCM_INTERACTIVE = 'never'
+$env:GIT_MERGE_AUTOEDIT = 'no'
 
 function Write-Step { param([string]$Text) Write-Host "  $Text" -ForegroundColor DarkGray }
 function Write-Ok   { param([string]$Text) Write-Host "  $Text" -ForegroundColor Green }
 function Write-Warn { param([string]$Text) Write-Host "  $Text" -ForegroundColor Yellow }
 
 <#
-    Chrome keys an unpacked extension to its folder path, so an update must land
-    on the folder Chrome already knows. Look for an existing VoiceType install
-    in the usual places before defaulting to a fresh one.
+    Runs one git command and captures its output without letting a non-zero exit
+    code abort the script, so each step can decide what a failure means.
 #>
-function Find-ExistingInstall {
-    $candidates = @(
-        (Join-Path $env:USERPROFILE 'VoiceType'),
-        (Join-Path $env:USERPROFILE 'Downloads\VoiceType'),
-        (Join-Path ([Environment]::GetFolderPath('Desktop')) 'VoiceType'),
-        (Join-Path $env:LOCALAPPDATA 'VoiceType')
-    )
-    # Also accept the folder name a downloaded zip unpacks to
-    # (VoiceType-arena-90359eef-voicetype, VoiceType-main, ...). Zips land in
-    # Downloads by default, so look there and on the Desktop too. Finding the
-    # folder means the update happens in place and Chrome needs no changes.
-    $searchRoots = @(
-        $env:USERPROFILE,
-        (Join-Path $env:USERPROFILE 'Downloads'),
-        ([Environment]::GetFolderPath('Desktop'))
-    ) | Where-Object { $_ -and (Test-Path $_) }
-    foreach ($searchRoot in $searchRoots) {
-        $candidates += Get-ChildItem -Path $searchRoot -Directory -Filter 'VoiceType*' -ErrorAction SilentlyContinue |
-            ForEach-Object { $_.FullName }
-    }
-    foreach ($candidate in $candidates) {
-        $manifestPath = Join-Path $candidate 'manifest.json'
-        if (-not (Test-Path $manifestPath)) { continue }
-        try {
-            $candidateManifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
-            if ($candidateManifest.name -eq 'VoiceType') { return $candidate }
-        }
-        catch {
-            continue    # not our manifest; keep looking
+function Invoke-Git {
+    param([string[]]$GitArgs, [switch]$Quiet)
+    $raw = & git @GitArgs 2>&1
+    $code = $LASTEXITCODE
+    $text = (@($raw) | Out-String).Trim()
+    if (-not $Quiet -and $text) {
+        foreach ($line in ($text -split '\r?\n')) {
+            Write-Host "    $line" -ForegroundColor DarkGray
         }
     }
-    return $null
+    return [pscustomobject]@{ Code = $code; Text = $text }
 }
 
-<# Best-effort commit SHA, used only to stamp the installed copy. #>
-function Get-CommitSha {
-    param([string]$Repository, [string]$Ref)
-    try {
-        $headers = @{ 'User-Agent' = 'VoiceType-updater' }
-        $uri = "https://api.github.com/repos/$Repository/commits/$Ref"
-        $commit = Invoke-RestMethod -Uri $uri -Headers $headers -MaximumRedirection 5
-        return [string]$commit.sha
-    }
-    catch {
-        return ''    # offline, rate limited, or not a commit - not fatal
-    }
+function Get-GitValue {
+    param([string[]]$GitArgs)
+    $raw = & git @GitArgs 2>$null
+    if ($LASTEXITCODE -ne 0) { return '' }
+    return ((@($raw) | Out-String).Trim())
 }
-
-$work = Join-Path ([System.IO.Path]::GetTempPath()) ("voicetype-" + [guid]::NewGuid().ToString('N'))
-$zip  = Join-Path $work 'VoiceType.zip'
-$tree = Join-Path $work 'tree'
 
 Write-Host ''
 Write-Host -NoNewline '  VoiceType' -ForegroundColor White
-Write-Host "  -  $Repo@$Branch" -ForegroundColor DarkGray
-
-if (-not $PSBoundParameters.ContainsKey('Dest')) {
-    $existing = Find-ExistingInstall
-    if ($existing) {
-        $Dest = $existing
-        Write-Host -NoNewline '  Updating ' -ForegroundColor DarkGray
-        Write-Host "existing install at $Dest" -ForegroundColor White
-    }
-    else {
-        $Dest = Join-Path $env:USERPROFILE 'VoiceType'
-    }
-}
+Write-Host "  -  $Branch" -ForegroundColor DarkGray
 Write-Host ''
 
+# ------------------------------------------------------------------- git check
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+    Write-Host '  Git is not installed, and this updater uses git pull.' -ForegroundColor Yellow
+    Write-Host ''
+    Write-Host '  Install Git for Windows, then run this file again:' -ForegroundColor White
+    Write-Host '    https://git-scm.com/download/win' -ForegroundColor DarkGray
+    Write-Host ''
+    Write-Host '  Git for Windows includes Git Bash and is a normal Windows installer.' -ForegroundColor DarkGray
+    Write-Host ''
+    exit 1
+}
+
+# --------------------------------------------------------------- folder check
+if (-not $PSBoundParameters.ContainsKey('Dest') -or -not $Dest) {
+    if ($PSScriptRoot) { $Dest = $PSScriptRoot } else { $Dest = (Get-Location).Path }
+}
+
+if (-not (Test-Path (Join-Path $Dest 'manifest.json'))) {
+    Write-Host "  No manifest.json in $Dest" -ForegroundColor Yellow
+    Write-Host '  Point -Dest at the folder you loaded in chrome://extensions.' -ForegroundColor DarkGray
+    Write-Host ''
+    exit 1
+}
+
+Write-Step "Folder: $Dest"
+
+Push-Location -LiteralPath $Dest
 try {
-    New-Item -ItemType Directory -Path $work -Force | Out-Null
-
-    # ------------------------------------------------------------------ fetch
-    # codeload serves a zip for any branch, tag or commit, with no API token.
-    $fetched = $false
-    foreach ($refKind in @('heads', 'tags')) {
-        $url = "https://codeload.github.com/$Repo/zip/refs/$refKind/$Branch"
-        Write-Step "GET $url"
-        $previousProgress = $ProgressPreference
-        $ProgressPreference = 'SilentlyContinue'   # progress reporting makes this many times slower
-        try {
-            Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing -MaximumRedirection 5
-            $fetched = $true
-            break
+    # ------------------------------------------------------- is this a checkout
+    # rev-parse succeeds inside ANY repository, including a subfolder of one, so
+    # compare the repository root with the install folder before trusting it.
+    $toplevel = Get-GitValue @('rev-parse', '--show-toplevel')
+    $isRepo = $false
+    if ($toplevel) {
+        # git prints forward slashes even on Windows, and Windows paths are case
+        # insensitive, so compare normalised forms or this check lies.
+        $normal = {
+            param([string]$Path)
+            if (-not $Path) { return '' }
+            return ($Path -replace '\\', '/').Trim().TrimEnd('/').ToLowerInvariant()
         }
-        catch {
-            if ($refKind -eq 'tags') {
-                throw "Could not download '$Repo@$Branch'. Check the name and that the repository is public. ($($_.Exception.Message))"
+        $isRepo = ((& $normal $toplevel) -eq (& $normal $Dest))
+        if (-not $isRepo) {
+            Write-Warn "This folder sits inside another git repository ($toplevel)."
+            Write-Host '  Move VoiceType out of it, or pass -Dest explicitly.' -ForegroundColor DarkGray
+            Write-Host ''
+            exit 1
+        }
+    }
+
+    if (-not $isRepo) {
+        # ---------------------------------------------------------- first run
+        # A zip download has files but no history. Create the repository, attach
+        # the remote, then FORCE the checkout: plain checkout refuses to
+        # overwrite the untracked files we are replacing.
+        Write-Step 'First run: converting this folder into a git checkout.'
+        Write-Host '    The extension files are replaced by the branch content.' -ForegroundColor DarkGray
+
+        $init = Invoke-Git @('init', '--quiet')
+        if ($init.Code -ne 0) { throw "git init failed. $($init.Text)" }
+
+        $hasOrigin = (Invoke-Git @('remote', 'get-url', 'origin') -Quiet).Code -eq 0
+        if ($hasOrigin) {
+            $set = Invoke-Git @('remote', 'set-url', 'origin', $Remote)
+            if ($set.Code -ne 0) { throw "Could not point origin at $Remote. $($set.Text)" }
+        }
+        else {
+            $add = Invoke-Git @('remote', 'add', 'origin', $Remote)
+            if ($add.Code -ne 0) { throw "Could not add the remote. $($add.Text)" }
+        }
+
+        # Keep Windows from rewriting line endings on every checkout, which would
+        # make the working tree look dirty even when nothing changed.
+        Invoke-Git @('config', 'core.autocrlf', 'false') | Out-Null
+
+        $fetch = Invoke-Git @('fetch', '--prune', 'origin')
+        if ($fetch.Code -ne 0) { throw "Could not reach $Remote. $($fetch.Text)" }
+
+        # FETCH_HEAD covers both branches and tags, so this cannot miss.
+        $checkout = Invoke-Git @('checkout', '--force', '-B', $Branch, 'FETCH_HEAD')
+        if ($checkout.Code -ne 0) { throw "Could not check out $Branch. $($checkout.Text)" }
+
+        # Point the local branch at the remote one so plain `git pull` works.
+        Invoke-Git @('branch', '--set-upstream-to', "origin/$Branch", $Branch) -Quiet | Out-Null
+
+        $short = Get-GitValue @('rev-parse', '--short', 'HEAD')
+        Write-Ok "Checked out $Branch at $short"
+    }
+    else {
+        # --------------------------------------------------------- normal run
+        if (-not (Get-GitValue @('remote', 'get-url', 'origin'))) {
+            $add = Invoke-Git @('remote', 'add', 'origin', $Remote)
+            if ($add.Code -ne 0) { throw "Could not add the remote. $($add.Text)" }
+        }
+
+        $current = Get-GitValue @('rev-parse', '--abbrev-ref', 'HEAD')
+        if ($current -ne $Branch) {
+            Write-Step "Switching from '$current' to '$Branch'."
+            $fetch = Invoke-Git @('fetch', '--prune', 'origin')
+            if ($fetch.Code -ne 0) { throw "Could not reach $Remote. $($fetch.Text)" }
+            $checkout = Invoke-Git @('checkout', '--force', '-B', $Branch, "origin/$Branch")
+            if ($checkout.Code -ne 0) { throw "Could not check out $Branch. $($checkout.Text)" }
+        }
+
+        # `git pull` needs an upstream. A converted folder has one, but a folder
+        # someone cloned by hand may not, and then pull fails for no good reason.
+        $upstream = Get-GitValue @('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}')
+        if ($upstream -ne "origin/$Branch") {
+            Invoke-Git @('fetch', '--prune', 'origin') -Quiet | Out-Null
+            Invoke-Git @('branch', '--set-upstream-to', "origin/$Branch", $Branch) -Quiet | Out-Null
+        }
+    }
+
+    $before = Get-GitValue @('rev-parse', 'HEAD')
+
+    # ------------------------------------------------------------ the update
+    if ($Reset) {
+        Write-Step 'Resetting to the branch (local edits discarded).'
+        $reset = Invoke-Git @('fetch', '--prune', 'origin')
+        if ($reset.Code -ne 0) { throw "Could not reach $Remote. $($reset.Text)" }
+        $hard = Invoke-Git @('reset', '--hard', "origin/$Branch")
+        if ($hard.Code -ne 0) { throw "git reset failed. $($hard.Text)" }
+    }
+    else {
+        Write-Step 'git pull'
+        $pull = Invoke-Git @('pull', '--ff-only')
+        if ($pull.Code -ne 0) {
+            $dirty = Get-GitValue @('status', '--porcelain')
+            if ($dirty) {
+                throw ("Local changes are blocking the update. Either commit them or run " +
+                       ".\update.ps1 -Reset to discard them.`n$($pull.Text)")
             }
-        }
-        finally {
-            $ProgressPreference = $previousProgress
-        }
-    }
-    if (-not $fetched) { throw 'Download failed.' }
-
-    if (-not (Test-Path $zip) -or (Get-Item $zip).Length -lt 1024) {
-        throw 'The download was empty. Your installation was not touched.'
-    }
-    Write-Step ("Downloaded {0:N0} KB" -f ((Get-Item $zip).Length / 1KB))
-
-    # ---------------------------------------------------------------- extract
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
-    try {
-        foreach ($entry in $archive.Entries) {
-            if (-not $entry.Name) { continue }                       # directory entry
-            # GitHub wraps everything in "VoiceType-<branch>/"; drop that segment.
-            $relative = ($entry.FullName -replace '^[^/]+/', '') -replace '/', '\'
-            if (-not $relative) { continue }
-            $outPath = Join-Path $tree $relative
-            $outDir  = Split-Path $outPath -Parent
-            if (-not (Test-Path $outDir)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
-            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $outPath, $true)
-        }
-    }
-    finally {
-        $archive.Dispose()
-    }
-
-    # --------------------------------------------------------------- validate
-    $manifestPath = Join-Path $tree 'manifest.json'
-    if (-not (Test-Path $manifestPath)) {
-        throw 'The archive has no manifest.json at its root. Your installation was not touched.'
-    }
-    $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
-    foreach ($required in @('manifest_version', 'name', 'version', 'content_scripts')) {
-        if (-not ($manifest.PSObject.Properties.Name -contains $required)) {
-            throw "manifest.json has no '$required'. Your installation was not touched."
-        }
-    }
-    Write-Ok ("Verified {0} v{1} (Manifest V{2})" -f $manifest.name, $manifest.version, $manifest.manifest_version)
-
-    # --------------------------------------------------------------- install
-    if (-not (Test-Path $Dest)) { New-Item -ItemType Directory -Path $Dest -Force | Out-Null }
-
-    # Files this extension has shipped in earlier versions and no longer does.
-    # Removing them stops a stale script from being loaded after an update.
-    $retiredFiles = @('background.js')
-
-    $shipped = @()
-    foreach ($file in Get-ChildItem -Path $tree -File -Recurse) {
-        $relative = $file.FullName.Substring($tree.Length).TrimStart('\', '/')
-        $shipped += $relative
-
-        $target = Join-Path $Dest $relative
-        $targetDir = Split-Path $target -Parent
-        if (-not (Test-Path $targetDir)) { New-Item -ItemType Directory -Path $targetDir -Force | Out-Null }
-
-        # Report what is new, so a first install reads differently from an update.
-        $isNew = -not (Test-Path $target)
-        Copy-Item -LiteralPath $file.FullName -Destination $target -Force
-        if ($isNew) { Write-Step "  + $relative" }
-    }
-
-    foreach ($retired in $retiredFiles) {
-        $stalePath = Join-Path $Dest $retired
-        if ((Test-Path $stalePath) -and ($shipped -notcontains $retired)) {
-            Remove-Item -LiteralPath $stalePath -Force
-            Write-Step "  - $retired (no longer part of VoiceType)"
+            throw "git pull failed. $($pull.Text)"
         }
     }
 
-    # Stamp the commit so check-update.ps1 can spot code changes that did not
-    # bump the manifest version.
-    $sha = Get-CommitSha -Repository $Repo -Ref $Branch
-    $stamp = @(
-        "version=$($manifest.version)",
-        "branch=$Branch",
-        "commit=$sha",
-        "installed=$((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))"
-    ) -join [Environment]::NewLine
-    Set-Content -LiteralPath (Join-Path $Dest '.version') -Value $stamp -Encoding ASCII
+    $after = Get-GitValue @('rev-parse', 'HEAD')
+    $shortAfter = Get-GitValue @('rev-parse', '--short', 'HEAD')
 
-    Write-Ok "Installed $($shipped.Count) files"
+    Write-Host ''
+    if ($before -and $before -eq $after) {
+        Write-Ok "Already up to date at $shortAfter."
+    }
+    else {
+        $beforeShort = if ($before.Length -ge 7) { $before.Substring(0, 7) } else { '(new)' }
+        Write-Ok "Updated $beforeShort -> $shortAfter."
+    }
 }
 catch {
     Write-Host ''
     Write-Host "  [x] $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host '  Nothing was removed from your install.' -ForegroundColor DarkGray
+    Write-Host ''
     exit 1
 }
 finally {
-    if (Test-Path $work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+    Pop-Location
 }
 
 # -------------------------------------------------------------------- reload
@@ -261,17 +257,17 @@ Write-Host ''
 if ($chromeRunning) {
     Write-Warn 'Chrome is running. Apply the update:'
     Write-Host '     1. chrome://extensions' -ForegroundColor White
-    Write-Host '     2. click (reload) on VoiceType' -ForegroundColor White
+    Write-Host '     2. click the reload arrow on VoiceType' -ForegroundColor White
     Write-Host '     3. refresh the tab you dictate into (Ctrl+R)' -ForegroundColor White
-    Write-Host '    Extension code is read from disk, so Chrome cannot use the new files until then.' -ForegroundColor DarkGray
+    Write-Host '    Chrome reads extension files from disk, so the new code is not' -ForegroundColor DarkGray
+    Write-Host '    live until you reload the extension itself.' -ForegroundColor DarkGray
 }
 else {
-    Write-Ok 'Chrome is not running - the update applies the next time you start it.'
+    Write-Ok 'Chrome is not running, so the update applies the next time it starts.'
 }
-
-if (-not $NoOpen) { Start-Process explorer.exe $Dest }
 
 Write-Host ''
 Write-Host -NoNewline '  Installed at ' -ForegroundColor DarkGray
 Write-Host $Dest -ForegroundColor White
 Write-Host ''
+exit 0

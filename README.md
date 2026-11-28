@@ -45,56 +45,63 @@ Nothing else is required. There is no `package.json`, no bundler, no transpiler,
 
 ## Updating
 
-An unpacked extension cannot update itself. Chrome's automatic extension updates only apply to extensions published in the Web Store, and an extension cannot poll GitHub from the pages you visit — that would mean asking for permission to fetch arbitrary URLs on every site, which this extension deliberately does not do. So the update path is two small scripts:
-
-**The easy way:** double-click **`Update VoiceType.bat`**. It runs the updater and waits so you can read the result. Run it again whenever you want the latest version.
-
-**The terminal way**, if you prefer it:
+An unpacked extension cannot update itself — Chrome's automatic updates only cover Web Store items. But the install folder is a normal git checkout, so updating is one command in that folder:
 
 ```powershell
-# run this from wherever the downloaded folder is - it finds your install
-powershell -ExecutionPolicy Bypass -File .\update.ps1
-
-# later, whenever you want the latest:
-.\update.ps1
+git pull
 ```
 
-> Safe to double-click: it never deletes anything it did not install, and it stops before touching your files if the download fails or the manifest is not VoiceType's.
-
-`update.ps1` downloads the branch, verifies the new `manifest.json`, and replaces the files **in place** — no `git pull`, no re-downloading, no re-adding the extension. Then reload:
+Then reload the extension:
 
 1. `chrome://extensions`
-2. click ↻ on VoiceType
+2. click the reload arrow on VoiceType
 3. refresh the tab you dictate into (`Ctrl+R`)
 
-To see whether there is anything to install:
+That is the whole workflow. The folder never changes, so your toolbar pin and per-site microphone permissions survive every update.
+
+**Prefer not to type it?** Double-click **`Update VoiceType.bat`** — it runs `git pull` for you and waits so you can read the result. Same thing, no terminal.
+
+**Is there anything to update?**
 
 ```powershell
 .\check-update.ps1
 ```
 
-It prints the installed and remote versions plus commit stamps, and exits `1` when an update is available:
+Read-only: it fetches and compares commits, prints both versions, and exits `1` when the branch is ahead. To do both at once:
 
 ```powershell
-.\check-update.ps1; if ($LASTEXITCODE -eq 1) { .\update.ps1 }
+.\check-update.ps1; if ($LASTEXITCODE -eq 1) { git pull }
 ```
 
-That is a one-line "update if needed". If `raw.githubusercontent.com` is blocked on your network, both scripts fall back to the GitHub API automatically.
+### First run: turning the download into a checkout
 
-**After the very first install, reload Chrome once.** If you loaded the extension from a downloaded folder such as `VoiceType-arena-90359eef-voicetype`, the first `update.ps1` run copies it to `%USERPROFILE%\VoiceType` and Chrome needs to be pointed at that new folder one time:
+If you installed from a downloaded zip, the folder has no `.git` yet, so `git pull` has nothing to pull from. `update.ps1` converts it in place on its first run:
 
-1. `chrome://extensions` → **Remove** the old entry
-2. **Load unpacked** → `C:\Users\<you>\VoiceType`
+```
+git init
+git remote add origin https://github.com/bbexeltje1/VoiceType.git
+git fetch origin
+git checkout --force -B arena/90359eef-voicetype FETCH_HEAD
+```
 
-From then on the path never changes, so this does not happen again.
+The `--force` matters: without it, git refuses to overwrite the downloaded files and aborts with *"untracked working tree files would be overwritten"*. After that one-time step, `git pull` just works.
 
-**Why the folder path matters.** Chrome identifies an unpacked extension by the folder it was loaded from, not by its name. If an update unpacked to `VoiceType-main` or `VoiceType-arena-1a2b3c` while Chrome had `VoiceType`, Chrome would see a *new* extension — you would lose the toolbar pin **and the microphone permissions you granted per site**. `update.ps1` therefore reuses the existing install folder wherever it finds it, unzips GitHub's wrapper folder away, and never deletes anything it did not ship.
+### If you would rather do it by hand
 
-**Pin a release instead of following a branch.** Tags update only when you ask:
+Fresh folder, cleanest route:
 
 ```powershell
-.\update.ps1 -Branch v1.0.0
+git clone --branch arena/90359eef-voicetype https://github.com/bbexeltje1/VoiceType.git $env:USERPROFILE\VoiceType
 ```
+
+Then `Load unpacked` → `C:\Users\<you>\VoiceType`. From then on `git pull` in that folder is the update.
+
+Load the folder **before** typing `git pull` the first time if you want to keep your permissions — loading a different path is a different extension.
+
+### Requirements
+
+- **Git for Windows** — <https://git-scm.com/download/win>. `update.ps1` says so plainly and exits if it is missing.
+- Local edits block an update instead of being silently overwritten. `update.ps1 -Reset` discards them.
 
 ---
 

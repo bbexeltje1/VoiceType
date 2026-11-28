@@ -321,9 +321,11 @@ for (const script of ['update.ps1', 'check-update.ps1']) {
   }
 
   // The install folder must be stable, or Chrome treats an update as a new
-  // extension and the user loses their granted microphone permissions.
-  if (!/VoiceType'\\?\)?/.test(text) && !/\$env:USERPROFILE/.test(text)) {
-    fail(`${script} does not resolve a home-relative install folder`);
+  // extension and the user loses their granted microphone permissions. Both
+  // scripts default to the folder they sit in, which is the folder Chrome has
+  // loaded, so no discovery or guessing is involved.
+  if (!/\$PSScriptRoot/.test(text)) {
+    fail(`${script} does not default to the folder it sits in`);
   }
   if (/Expand-Archive/.test(text)) {
     fail(`${script} uses Expand-Archive, which cannot flatten GitHub's wrapper folder`);
@@ -347,14 +349,30 @@ for (const script of ['update.ps1', 'check-update.ps1']) {
   if (/\.Content\.(sha|content)/.test(text)) {
     fail(`${script} reads a JSON field off .Content, which only works for Invoke-RestMethod`);
   }
-  // update.ps1 must stamp the commit that check-update.ps1 reads.
-  if (script === 'update.ps1' && !/\.version/.test(text)) fail('update.ps1 does not write a.version stamp');
-  if (script === 'check-update.ps1' && !/\.version/.test(text)) fail('check-update.ps1 does not read the.version stamp');
+  // Both scripts are git-based now, so both must actually call git and must
+  // target the same remote and branch, or "check" would disagree with "update".
+  if (!/\bgit\b/.test(text)) fail(`${script} is not git-based`);
+  if (!/bbexeltje1\/VoiceType\.git/.test(text)) fail(`${script} does not point at the repository`);
+  if (!/arena\/90359eef-voicetype/.test(text)) fail(`${script} does not track the right branch`);
+  // update.ps1 must actually pull; that is the whole mechanism the user asked for.
+  if (script === 'update.ps1' && !/git pull/.test(text)) fail('update.ps1 does not run git pull');
+  // Converting a zip download needs a forced checkout; plain checkout aborts.
+  if (script === 'update.ps1' && /'checkout'/.test(text) && !/'--force'/.test(text)) {
+    fail('update.ps1 checks out without --force, so it would abort on a zip download');
+  }
+  // A prompt in a script is indistinguishable from a hang.
+  if (script === 'update.ps1' && !/GIT_TERMINAL_PROMPT/.test(text)) {
+    fail('update.ps1 does not disable git credential prompts');
+  }
 }
-if (read('update.ps1').includes('commit=') && !read('check-update.ps1').includes('commit=')) {
-  fail('the commit stamp written by update.ps1 is never read by check-update.ps1');
+pass('update and check share the same remote, branch and folder');
+
+// The launcher must call the updater that exists.
+{
+  const bat = fs.readFileSync(path.join(root, 'Update VoiceType.bat'), 'latin1');
+  if (!/update\.ps1/.test(bat)) fail('Update VoiceType.bat does not invoke update.ps1');
 }
-pass('update and check share the same install folder and stamp');
+pass('Update VoiceType.bat still launches the updater');
 pass('network calls use -UseBasicParsing and Invoke-RestMethod for JSON');
 
 // The double-click launcher must exist, be pure ASCII with CRLF endings, and
