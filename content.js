@@ -73,10 +73,6 @@
 
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
 
-  const isTopFrame = (() => {
-    try { return window.top === window; } catch { return false; }
-  })();
-
   /* ======================================================================= *
    *  2. State
    * ======================================================================= */
@@ -342,7 +338,7 @@
     micButton.className = 'vt-mic';
     micButton.tabIndex = -1;
     micButton.setAttribute('aria-label', 'Start dictation');
-    micButton.title = 'VoiceType — dictate (Alt+Shift+S)';
+    micButton.title = 'VoiceType — dictate';
     micButton.innerHTML = MIC_SVG;
 
     const capsule = document.createElement('div');
@@ -1706,102 +1702,12 @@
   }
 
   /* ======================================================================= *
-   *  18. Keyboard shortcut (relayed from background.js)
+   *  18. (Intentionally empty)
+   *      There is no keyboard shortcut and no service worker. VoiceType has
+   *      exactly one way in: focus a text field and use the pill. Keeping the
+   *      extension free of `commands` means it never intercepts a keystroke
+   *      from the page — Alt+Shift+S, Ctrl+Shift+S and friends stay yours.
    * ======================================================================= */
-
-  function bestFieldOnScreen() {
-    const nodes = document.querySelectorAll(
-      'textarea, input, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]'
-    );
-
-    const vh = document.documentElement.clientHeight || innerHeight;
-    let best = null;
-    let bestScore = -Infinity;
-
-    for (const el of nodes) {
-      if (!isTextField(el) || !isOnScreen(el)) continue;
-      const rect = el.getBoundingClientRect();
-      const area = Math.min(rect.width, 900) * Math.min(rect.height, 400);
-      // Prefer generous, lower-half fields: chat composers live there, while
-      // search boxes and nav inputs hug the top of the page.
-      const verticalBias = 1 + (Math.min(rect.top, vh) / vh) * 0.6;
-      const editableBonus = isEditable(el) || el.tagName === 'TEXTAREA' ? 1.6 : 1;
-      const score = area * verticalBias * editableBonus;
-      if (score > bestScore) {
-        bestScore = score;
-        best = el;
-      }
-    }
-    return best;
-  }
-
-  function toggleFromShortcut() {
-    if (state === State.RECORDING) {
-      stopSession();
-      return;
-    }
-    if (state === State.FINISHING) return;
-
-    /*
-     * The message is broadcast to every frame, so exactly one may act. Frames
-     * are ranked by how confidently they own the user's attention:
-     *
-     *   1. focus is verifiably inside this frame          (document.hasFocus)
-     *   2. the frame holds a focused text field *and* this
-     *      page is the visible tab                        (fallback, because
-     *      hasFocus() is false in iframes on several Chrome builds)
-     *   3. the top frame, when nothing else claimed it      (auto-detect)
-     *
-     * Without tiers 1 and 2, a shortcut pressed inside an embedded composer
-     * could be consumed by a frame that merely guessed, or ignored entirely.
-     */
-    const ownsFocus = document.hasFocus();
-    const hasLiveField = isTextField(document.activeElement) ||
-      (target && target.isConnected) ||
-      (lastField && lastField.isConnected);
-    const pageIsVisible = document.visibilityState === 'visible';
-    const claimsFocus = ownsFocus || (hasLiveField && pageIsVisible && !isTopFrame);
-    const topFallback = isTopFrame && document.activeElement === document.body;
-
-    if (!claimsFocus && !topFallback) return;
-
-    let field = null;
-    if (isTextField(document.activeElement)) {
-      field = document.activeElement;
-    } else if (target && target.isConnected) {
-      field = target;
-    } else if (lastField && lastField.isConnected && isTextField(lastField)) {
-      field = lastField;
-    } else {
-      field = bestFieldOnScreen();
-    }
-
-    if (!field) {
-      /*
-       * Nothing to dictate into. Only speak up when the tab owns focus and no
-       * embed could be holding the caret — in a page with a focused
-       * cross-origin iframe, the top frame must stay silent and let the frame
-       * that actually holds the caret answer.
-       */
-      if (ownsFocus && isTopFrame) {
-        ensureUi();
-        notice(COPY.noField, 2400);
-      }
-      return;
-    }
-
-    showPillFor(field);
-    startSession();
-  }
-
-  try {
-    chrome.runtime.onMessage.addListener((message) => {
-      if (!message || message.type !== 'vt:toggle') return;
-      toggleFromShortcut();
-    });
-  } catch {
-    /* extension context invalidated */
-  }
 
   /* ======================================================================= *
    *  19. Boot

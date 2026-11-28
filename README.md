@@ -4,13 +4,15 @@
 
 A Manifest V3 Chrome extension with **zero build step, zero dependencies, and zero API keys**. Pure Vanilla ES6+, HTML and CSS: load the folder in `chrome://extensions` and it runs.
 
+It has one way in and no keyboard shortcut — VoiceType never captures a keystroke. Focus a text field, use the pill.
+
 ---
 
 ## Load it in Chrome (3 steps)
 
 1. Open **`chrome://extensions`** and switch on **Developer mode** (top right).
 2. Click **Load unpacked** and select this `VoiceType` folder (the one containing `manifest.json`).
-3. Open any site, click into a text box — the mic pill appears above its bottom-right corner. Tap it and speak. **Alt + Shift + S** toggles dictation from anywhere.
+3. Open any site, click into a text box — the mic pill appears above its bottom-right corner. Tap it, speak, tap stop. That's the whole interaction.
 
 > Chrome needs microphone access. The first time you record, allow the permission prompt for that site. Voice input uses Chrome's built-in Web Speech service, so it works everywhere Chrome itself does — no account, no key, nothing leaves the browser.
 
@@ -20,8 +22,7 @@ A Manifest V3 Chrome extension with **zero build step, zero dependencies, and ze
 
 ```
 VoiceType/
-├── manifest.json          Manifest V3: permissions, command, content script
-├── background.js          Service worker: relays Alt+Shift+S to the active tab
+├── manifest.json          Manifest V3: `storage` only, content script, stylesheet
 ├── content.js             State machine, Web Speech engine, waveform, insertion, Shadow DOM UI
 ├── content.css            Apple-inspired frosted-glass styles, isolated inside the shadow root
 ├── popup.html             Language selector (Auto / en-US / nl-NL / …), self-contained styles
@@ -31,11 +32,11 @@ VoiceType/
 │   ├── icon48.png         Full 7-bar envelope
 │   └── icon128.png        Full 7-bar envelope
 ├── .dev/
-│   └── check.mjs          Static checks: manifest, CSS syntax, geometry, dead code
+│   └── check.mjs          Static checks: manifest, CSS syntax, geometry, keystroke safety
 └── README.md
 ```
 
-Nothing else is required. There is no `package.json`, no bundler, no transpiler, and no network dependency at runtime.
+Nothing else is required. There is no `package.json`, no bundler, no transpiler, no service worker and no network dependency at runtime. The only permission is `storage`, for your language preference.
 
 ---
 
@@ -93,9 +94,9 @@ Pressing stop transitions to `finishing`, calls `recognition.stop()` to request 
 
 The popup stores a preference in `chrome.storage.local`. **Auto** leaves `SpeechRecognition.lang` unset so Chrome uses the browser/OS default; any specific tag (e.g. `nl-NL`) is canonicalised with `Intl.getCanonicalLocales` and applied. Open tabs hear the change through `chrome.storage.onChanged` and restart an in-flight session with the new language, so nothing needs reloading.
 
-### Shortcut
+### No shortcut, no keystroke capture
 
-`Alt + Shift + S` (`chrome://extensions/shortcuts` to rebind) is handled by the service worker and broadcast to every frame. Exactly one frame acts: the one that owns keyboard focus, or the top frame when focus is in browser chrome — it then picks the most plausible field (large, lower on the page, editable) and starts. A second press stops and inserts.
+There is deliberately no keyboard shortcut. A `commands` entry would make Chrome hand VoiceType the keystroke before the page saw it, and every plausible binding (`Alt+Shift+S`, `Ctrl+Shift+S`, …) is already a global gesture in some application. Clicking the field is the entry point, and the only key VoiceType listens for is `Escape` *while it is already recording*, to finish and insert. It is registered on `document` with capture, so it cannot swallow keys from the page otherwise.
 
 ---
 
@@ -116,13 +117,13 @@ The static checker needs nothing installed:
 node .dev/check.mjs
 ```
 
-It validates the manifest schema and every referenced file, catches orphaned files, inline-script CSP violations, unbalanced CSS, duplicate transition targets, undeclared custom properties, and the capsule geometry contract between `content.js` and `content.css` (`12 + 50 + 6 + 22 + 6 = 96px`), then runs a scope-aware scan of `content.js` for undefined identifiers, dead functions and debugging leftovers.
+It validates the manifest schema and every referenced file, asserts there is **no service worker, no `commands` entry and no modifier-key handling** (so the extension can never capture a keystroke), catches orphaned files, inline-script CSP violations, unbalanced CSS, duplicate transition targets, undeclared custom properties, and the capsule geometry contract between `content.js` and `content.css` (`12 + 50 + 6 + 22 + 6 = 96px`), then runs a scope-aware scan of `content.js` for undefined identifiers, dead functions and debugging leftovers.
 
 ---
 
 ## Privacy
 
-Audio is processed by Chrome's own speech service, exactly as Chrome's built-in voice typing is. VoiceType itself has no servers, sends no analytics, and stores nothing but your language preference in local extension storage. The only permissions requested are `storage` (for that preference), `activeTab` (for the shortcut) and content-script access to pages so the pill can appear next to text fields.
+Audio is processed by Chrome's own speech service, exactly as Chrome's built-in voice typing is. VoiceType itself has no servers, sends no analytics, and stores nothing but your language preference in local extension storage. Its only permission is `storage`; it has no service worker and requests no host permissions beyond the content script that draws the pill.
 
 ---
 

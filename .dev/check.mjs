@@ -19,31 +19,25 @@ const pass = (msg) => console.log(`  ✓ ${msg}`);
 console.log('\nmanifest.json');
 const manifest = JSON.parse(read('manifest.json'));
 const required = ['manifest_version', 'name', 'version', 'description', 'icons',
-  'action', 'background', 'content_scripts', 'permissions', 'commands'];
+  'action', 'content_scripts', 'permissions'];
 for (const key of required) if (!(key in manifest)) fail(`missing key: ${key}`);
 if (manifest.manifest_version !== 3) fail('manifest_version must be 3');
 if (!/^\d+\.\d+(\.\d+)?$/.test(manifest.version)) fail('version format');
 if (!manifest.content_scripts?.[0]?.matches?.includes('<all_urls>')) fail('content script matches');
-if (manifest.background?.service_worker !== 'background.js') fail('service worker path');
+if ('background' in manifest) fail('a service worker is present; this extension needs none');
+if ('commands' in manifest) fail('keyboard commands are present; VoiceType must not capture keys');
+if (JSON.stringify(manifest.permissions) !== '["storage"]') {
+  fail(`permissions should be exactly ["storage"], found ${JSON.stringify(manifest.permissions)}`);
+}
 
 const declared = new Set();
 const add = (p) => p && declared.add(p);
 for (const size of Object.values(manifest.icons)) add(size);
 for (const p of Object.values(manifest.action.default_icon || {})) add(p);
 add(manifest.action.default_popup);
-add(manifest.background.service_worker);
 for (const cs of manifest.content_scripts) { (cs.js || []).forEach(add); (cs.css || []).forEach(add); }
 for (const war of manifest.web_accessible_resources) (war.resources || []).forEach(add);
-const MODIFIERS = ['Ctrl', 'Alt', 'Shift', 'Command', 'MacCtrl'];
-for (const [cmd, def] of Object.entries(manifest.commands)) {
-  const key = def.suggested_key?.default || '';
-  const parts = key.split('+');
-  const modifiers = parts.slice(0, -1);
-  const okKey = parts.length > 1 && /^[A-Z0-9]$/.test(parts.at(-1));
-  const okMods = modifiers.length >= 1 && modifiers.every((m) => MODIFIERS.includes(m));
-  if (!okKey || !okMods) fail(`command ${cmd} has an invalid shortcut: ${key}`);
-  if (!def.description) fail(`command ${cmd} is missing a description`);
-}
+
 pass(`manifest v${manifest.version}, ${declared.size} referenced files`);
 
 for (const file of declared) {
@@ -69,7 +63,7 @@ if (!jsCapsule || jsCapsule !== cssCapsule) {
 }
 
 /* every source file must be reachable from the manifest */
-const tracked = new Set([...declared, 'manifest.json', 'content.css', 'popup.html', 'popup.js', 'content.js', 'background.js']);
+const tracked = new Set([...declared, 'manifest.json', 'content.css', 'popup.html', 'popup.js', 'content.js']);
 const sources = fs.readdirSync(root).filter((f) => /\.(js|html|css|json)$/.test(f));
 const iconFiles = fs.readdirSync(path.join(root, 'icons')).map((f) => `icons/${f}`);
 for (const f of [...sources, ...iconFiles]) {
@@ -312,14 +306,16 @@ for (const name of fnNames) {
 pass(`${fnNames.length} functions, all reachable`);
 
 /* ------------------------------------------------------- background/popup */
-console.log('\nbackground.js / popup.js');
-new vm.Script(read('background.js'), { filename: 'background.js' });
+console.log('\npopup.js');
 new vm.Script(read('popup.js'), { filename: 'popup.js' });
-pass('both parse');
+pass('parses');
 
-const bg = read('background.js');
-if (!/chrome\.commands\.onCommand/.test(bg)) fail('background does not listen for commands');
-if (!/chrome\.tabs\.sendMessage/.test(bg)) fail('background does not relay a message');
+/* Nothing in the extension may capture keyboard input. */
+const contentSource = read('content.js');
+if (/chrome\.commands/.test(contentSource)) fail('content.js references chrome.commands');
+if (/e\.key\s*===\s*['"](s|S)['"]/.test(contentSource)) fail('content.js inspects the S key');
+if (/altKey|ctrlKey|metaKey/.test(contentSource)) fail('content.js reads modifier keys');
+pass('no keyboard capture anywhere');
 
 /* -------------------------------------------------------------- icons */
 console.log('\nicons');
