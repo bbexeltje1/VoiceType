@@ -298,7 +298,9 @@ const smells = [
   [/bodyEl/, 'stale identifier'],
 ];
 for (const [re, label] of smells) if (re.test(contentJs)) fail(`smell: ${label}`);
-if (/console\.(log|warn)\(/.test(contentJs)) fail('console.log left in content.js');
+if (/console\.log\(/.test(contentJs)) fail('console.log left in content.js');
+const diagnostics = (contentJs.match(/console\.(info|warn|error)\(/g) || []).length;
+if (diagnostics > 2) fail(`too many console diagnostics (${diagnostics}); expect at most 2`);
 pass('no debugging leftovers');
 
 /* every function defined is referenced at least once more than its definition */

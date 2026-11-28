@@ -55,11 +55,15 @@
   const STOP_CEILING = 350;
   const RESTART_DELAY = 260;
   const RESTART_FLOOR = 600;
+  /** Consecutive network failures tolerated before a session is declared dead. */
+  const NETWORK_FAILURE_LIMIT = 3;
 
   const COPY = Object.freeze({
     unsupported: 'Voice input is not available in this browser.',
     denied: 'Microphone access is blocked for this site.',
     network: 'Speech service unreachable — retrying…',
+    networkDead: 'Can’t reach Chrome’s speech service. Check VPN/firewall, then try again.',
+    offline: 'You appear to be offline — dictation needs a connection.',
     insertFailed: 'Couldn’t insert text into that field.',
     fieldGone: 'That text field was closed before the text arrived.',
     language: 'That language is unavailable — using the browser default.',
@@ -121,6 +125,8 @@
   let restartDelay = RESTART_DELAY;
   let flushTimer = 0;
   let audioFallbackNoticed = false;
+  let networkFailures = 0;
+  let releasedMicForNetwork = false;
 
   /* --- Audio ------------------------------------------------------------- */
   let stream = null;
@@ -1132,6 +1138,51 @@
     return existing ? `${existing} ${phrase}` : phrase;
   }
 
+  /**
+   * Chrome raises `network` when it cannot reach its own speech service. Two
+   * very different situations produce it, and they need different responses:
+   *
+   *   • Our microphone stream is competing with the recognizer. Chrome on
+   *     Windows has been observed to surface that as `network` rather than
+   *     `audio-capture`, so the first failure releases our own capture and
+   *     retries with cadence-driven animation before blaming the network.
+   *   • The service is genuinely unreachable (offline, VPN, firewall, hostile
+   *     DNS, or a transient Chrome bug). Retrying forever would leave a
+   *     listening UI that never produces a word, so after a bounded number of
+   *     failures with nothing to show for them the session ends with guidance
+   *     instead of an infinite loop.
+   */
+  function handleNetworkFailure() {
+    networkFailures += 1;
+
+    if (!navigator.onLine) {
+      notice(COPY.offline, 5000);
+      stopSession({ silent: true });
+      return;
+    }
+
+    if (!releasedMicForNetwork && analyser) {
+      releasedMicForNetwork = true;
+      closeMicrophone();
+      return; // onend owns the restart
+    }
+
+    if (networkFailures >= NETWORK_FAILURE_LIMIT && !transcript) {
+      console.warn(
+        '[VoiceType] Chrome\'s speech service is unreachable after %d attempts. ' +
+        'Recognition lang: %s. Online: %s. Check VPN, firewall or DNS filtering, ' +
+        'try Microsoft Edge (different service), and restart Chrome fully.',
+        networkFailures, sessionLanguage || '(browser default)', navigator.onLine
+      );
+      notice(COPY.networkDead, 6000);
+      stopSession({ silent: true });
+      return;
+    }
+
+    notice(COPY.network, 2600);
+    restartDelay = Math.min(restartDelay * 2, 8000);
+  }
+
   function buildRecognition() {
     let rec;
     try {
@@ -1173,6 +1224,7 @@
           burst += 0.18;
         }
       }
+      if (burst) networkFailures = 0; // the service answered: it is reachable
       if (burst && state === State.RECORDING) cadence = Math.min(1, cadence + burst);
     };
 
@@ -1199,8 +1251,7 @@
           break;
 
         case 'network':
-          notice(COPY.network, 2600);
-          restartDelay = Math.min(restartDelay * 2, 8000);
+          handleNetworkFailure();
           break;
 
         case 'language-not-supported':
@@ -1305,6 +1356,8 @@
 
     transcript = '';
     audioFallbackNoticed = false;
+    networkFailures = 0;
+    releasedMicForNetwork = false;
     restartDelay = RESTART_DELAY;
     readPersistedPreference(); // authoritative, asynchronous, applies next tick
     sessionLanguage = resolveLanguage();
