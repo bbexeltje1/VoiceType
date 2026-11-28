@@ -35,6 +35,7 @@ VoiceType/
 │   └── check.mjs          Static checks: manifest, CSS syntax, geometry, keystroke safety
 ├── update.ps1             Installs / updates from GitHub in place
 ├── check-update.ps1       Reports whether a newer version exists
+├── Update VoiceType.bat   Double-click launcher for update.ps1
 └── README.md
 ```
 
@@ -46,6 +47,10 @@ Nothing else is required. There is no `package.json`, no bundler, no transpiler,
 
 An unpacked extension cannot update itself. Chrome's automatic extension updates only apply to extensions published in the Web Store, and an extension cannot poll GitHub from the pages you visit — that would mean asking for permission to fetch arbitrary URLs on every site, which this extension deliberately does not do. So the update path is two small scripts:
 
+**The easy way:** double-click **`Update VoiceType.bat`**. It runs the updater and waits so you can read the result. Run it again whenever you want the latest version.
+
+**The terminal way**, if you prefer it:
+
 ```powershell
 # run this from wherever the downloaded folder is - it finds your install
 powershell -ExecutionPolicy Bypass -File .\update.ps1
@@ -53,6 +58,8 @@ powershell -ExecutionPolicy Bypass -File .\update.ps1
 # later, whenever you want the latest:
 .\update.ps1
 ```
+
+> Safe to double-click: it never deletes anything it did not install, and it stops before touching your files if the download fails or the manifest is not VoiceType's.
 
 `update.ps1` downloads the branch, verifies the new `manifest.json`, and replaces the files **in place** — no `git pull`, no re-downloading, no re-adding the extension. Then reload:
 

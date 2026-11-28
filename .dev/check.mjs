@@ -357,6 +357,21 @@ if (read('update.ps1').includes('commit=') && !read('check-update.ps1').includes
 pass('update and check share the same install folder and stamp');
 pass('network calls use -UseBasicParsing and Invoke-RestMethod for JSON');
 
+// The double-click launcher must exist, be pure ASCII with CRLF endings, and
+// invoke update.ps1 - otherwise a user who never opens a terminal has no path.
+if (!fs.existsSync(path.join(root, 'Update VoiceType.bat'))) {
+  fail('Update VoiceType.bat is missing (the double-click update path)');
+} else {
+  const bat = fs.readFileSync(path.join(root, 'Update VoiceType.bat'));
+  if ([...bat].some((b) => b > 126)) fail('Update VoiceType.bat contains non-ASCII bytes');
+  if (!bat.includes('\r\n')) fail('Update VoiceType.bat must use CRLF line endings');
+  const batText = bat.toString('latin1');
+  if (!/update\.ps1/.test(batText)) fail('Update VoiceType.bat does not invoke update.ps1');
+  if (!/-ExecutionPolicy Bypass/.test(batText)) fail('Update VoiceType.bat will trip the execution policy');
+  if (!/pause/.test(batText)) fail('Update VoiceType.bat closes before the result can be read');
+  pass('Update VoiceType.bat is a working double-click launcher');
+}
+
 /* ------------------------------------------------------- background/popup */
 console.log('\npopup.js');
 new vm.Script(read('popup.js'), { filename: 'popup.js' });
