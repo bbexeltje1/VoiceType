@@ -109,6 +109,17 @@ if (-not $PSBoundParameters.ContainsKey('Dest') -or -not $Dest) {
     if ($PSScriptRoot) { $Dest = $PSScriptRoot } else { $Dest = (Get-Location).Path }
 }
 
+# Make the path absolute: it is printed in a warning the user has to act on, and
+# a relative path printed over a UNC path is not something anyone can retype.
+try {
+    $Dest = (Resolve-Path -LiteralPath $Dest -ErrorAction Stop).Path
+}
+catch {
+    Write-Host "  Cannot open $Dest" -ForegroundColor Yellow
+    Write-Host ''
+    exit 1
+}
+
 if (-not (Test-Path (Join-Path $Dest 'manifest.json'))) {
     Write-Host "  No manifest.json in $Dest" -ForegroundColor Yellow
     Write-Host '  Point -Dest at the folder you loaded in chrome://extensions.' -ForegroundColor DarkGray
@@ -270,4 +281,20 @@ Write-Host ''
 Write-Host -NoNewline '  Installed at ' -ForegroundColor DarkGray
 Write-Host $Dest -ForegroundColor White
 Write-Host ''
+
+# Downloads is where zips land, and it is also the folder people empty when they
+# run low on space. Deleting this folder breaks the extension. Say so plainly,
+# but do not block the update: where the folder lives is the user's choice.
+if ($Dest -match '\\Downloads\\') {
+    Write-Warn '  Heads up: this folder is inside Downloads.'
+    Write-Host '    Windows cleanup tools and "clear Downloads" will delete it, and the' -ForegroundColor DarkGray
+    Write-Host '    extension stops working when that happens.' -ForegroundColor DarkGray
+    Write-Host '    To move it safely, run this once from a terminal (not PowerShell):' -ForegroundColor DarkGray
+    Write-Host '' -ForegroundColor DarkGray
+    Write-Host "      robocopy `"$Dest`" `"$env:USERPROFILE\VoiceType`" /E /MOVE" -ForegroundColor White
+    Write-Host '' -ForegroundColor DarkGray
+    Write-Host '    Then in chrome://extensions: Remove VoiceType, and Load unpacked' -ForegroundColor DarkGray
+    Write-Host "    from $env:USERPROFILE\VoiceType. Do this once and it is permanent." -ForegroundColor DarkGray
+    Write-Host ''
+}
 exit 0
