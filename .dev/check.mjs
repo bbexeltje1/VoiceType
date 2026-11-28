@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { spawnSync } from 'node:child_process';
 
 const root = path.resolve(new URL('..', import.meta.url).pathname);
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
@@ -63,7 +64,7 @@ if (!jsCapsule || jsCapsule !== cssCapsule) {
 }
 
 /* every source file must be reachable from the manifest */
-const tracked = new Set([...declared, 'manifest.json', 'content.css', 'popup.html', 'popup.js', 'content.js']);
+const tracked = new Set([...declared, 'manifest.json', 'content.css', 'popup.html', 'popup.js', 'content.js', 'speech-test.html', 'speech-test.js']);
 const sources = fs.readdirSync(root).filter((f) => /\.(js|html|css|json)$/.test(f));
 const iconFiles = fs.readdirSync(path.join(root, 'icons')).map((f) => `icons/${f}`);
 for (const f of [...sources, ...iconFiles]) {
@@ -80,6 +81,22 @@ for (const ref of [...popupHtml.matchAll(/<(?:script|link)[^>]*(?:src|href)="([^
 if (/<script(?![^>]*\bsrc=)/.test(popupHtml)) fail('popup.html has inline script (MV3 CSP)');
 if (/\son\w+=["']/.test(popupHtml)) fail('popup.html has inline event handler (MV3 CSP)');
 pass('popup.html wiring is external-only');
+
+/* The speech test page: external script only, no inline handlers, no network. */
+{
+  const testHtml = read('speech-test.html');
+  for (const ref of [...testHtml.matchAll(/<(?:script|link)[^>]*(?:src|href)="([^"]+)"/g)]) {
+    if (!fs.existsSync(path.join(root, ref[1]))) fail(`speech-test.html references missing ${ref[1]}`);
+  }
+  if (/<script(?![^>]*\bsrc=)/.test(testHtml)) fail('speech-test.html has inline script');
+  if (/\son\w+=["']/.test(testHtml)) fail('speech-test.html has inline event handler');
+  if (!/speech-test\.js/.test(testHtml)) fail('speech-test.html does not load its script');
+  const testJs = read('speech-test.js');
+  if (!/network/.test(testJs)) fail('speech-test.js cannot distinguish a network failure');
+  if (!/service-not-allowed/.test(testJs)) fail('speech-test.js cannot detect a missing speech service');
+  if (/fetch\(|XMLHttpRequest/.test(testJs)) fail('speech-test.js makes a network request');
+  pass('speech-test.html is a self-contained local test page');
+}
 
 /* --------------------------------------------------------------------- css */
 console.log('\ncontent.css');
@@ -412,6 +429,26 @@ for (const size of [16, 48, 128]) {
   if (w !== size || h !== size) fail(`icon${size}.png is ${w}×${h}`);
 }
 pass('three square RGBA PNGs');
+
+/* ---------------------------------------------------------- behaviour tests */
+// Static checks cannot prove the speech test page reports the right thing.
+// Run its test suite here so a regression fails the same command.
+console.log('\ntests');
+{
+  const suites = fs.existsSync(path.join(root, '.dev', 'tests'))
+    ? fs.readdirSync(path.join(root, '.dev', 'tests')).filter((f) => f.endsWith('.test.mjs'))
+    : [];
+  if (!suites.length) fail('no behaviour tests found in .dev/tests');
+  for (const suite of suites) {
+    const run = spawnSync(process.execPath, [path.join(root, '.dev', 'tests', suite)], { encoding: 'utf8' });
+    const last = (run.stdout || '').trim().split('\n').pop() || '';
+    if (run.status !== 0) {
+      fail(`${suite} failed: ${last || (run.stderr || '').trim().split('\n')[0]}`);
+    } else {
+      pass(`${suite} (${last})`);
+    }
+  }
+}
 
 /* ------------------------------------------------------------- summary */
 console.log(failures ? `\n${failures} problem(s) found.\n` : '\nAll checks passed.\n');

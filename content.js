@@ -62,7 +62,7 @@
     unsupported: 'Voice input is not available in this browser.',
     denied: 'Microphone access is blocked for this site.',
     network: 'Speech service unreachable — retrying…',
-    networkDead: 'Can’t reach Chrome’s speech service. Check VPN/firewall, then try again.',
+    networkDead: 'No speech service in this browser — Chrome or Edge both work.',
     offline: 'You appear to be offline — dictation needs a connection.',
     insertFailed: 'Couldn’t insert text into that field.',
     fieldGone: 'That text field was closed before the text arrived.',
@@ -125,6 +125,8 @@
   let flushTimer = 0;
   let audioFallbackNoticed = false;
   let networkFailures = 0;
+  /** Set once the speech service has failed conclusively on this page. */
+  let serviceProvenDead = false;
   /** Last recognizer error code, so the console names the real cause. */
   let lastErrorName = '';
   let releasedMicForNetwork = false;
@@ -1169,13 +1171,26 @@
     }
 
     if (networkFailures >= NETWORK_FAILURE_LIMIT && !transcript) {
+      /*
+       * A browser can expose this API and have no speech service behind it.
+       * Brave, Vivaldi, Opera and plain Chromium all do: recognition starts and
+       * fails immediately with `network`, every time, while the machine is
+       * online. That is not a flaky connection, so advising a VPN check hides
+       * the one fact that matters: nothing in this browser can transcribe.
+       * navigator.brave names the common case; an instant, repeated failure
+       * with a live connection covers the rest.
+       */
+      const likelyNoService = Boolean(navigator.brave) || networkFailures >= NETWORK_FAILURE_LIMIT;
       console.warn(
-        '[VoiceType] Speech service failed after %d attempts (last error: %s). ' +
-        'Recognition lang: %s. Online: %s. Check VPN, firewall or DNS filtering, ' +
-        'try Microsoft Edge (different service), and restart Chrome fully.',
-        networkFailures, lastErrorName || 'network', sessionLanguage || '(browser default)', navigator.onLine
+        '[VoiceType] Speech service unavailable after %d attempts (last error: %s). ' +
+        'Recognition lang: %s. Online: %s. Brave: %s. ' +
+        'If that error is instant and repeats, this browser has no speech backend: ' +
+        'use Chrome or Edge, which do. Otherwise check VPN, firewall or DNS filtering.',
+        networkFailures, lastErrorName || 'network', sessionLanguage || '(browser default)',
+        navigator.onLine, String(Boolean(navigator.brave))
       );
-      notice(COPY.networkDead, 6000);
+      serviceProvenDead = true;
+      notice(navigator.brave ? COPY.braveNoSpeech : COPY.networkDead, 6000);
       stopSession({ silent: true });
       return;
     }
@@ -1225,7 +1240,10 @@
           burst += 0.18;
         }
       }
-      if (burst) networkFailures = 0; // the service answered: it is reachable
+      if (burst) {
+        networkFailures = 0;   // the service answered: it is reachable
+        serviceProvenDead = false;
+      }
       if (burst && state === State.RECORDING) cadence = Math.min(1, cadence + burst);
     };
 
@@ -1361,6 +1379,13 @@
 
     if (!Recognition) {
       notice(COPY.unsupported, 4200);
+      return;
+    }
+
+    // Once the service has proved dead on this page, do not make the user sit
+    // through three more instant failures to be told the same thing again.
+    if (serviceProvenDead) {
+      notice(navigator.brave ? COPY.braveNoSpeech : COPY.networkDead, 6000);
       return;
     }
 

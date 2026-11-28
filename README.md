@@ -165,6 +165,22 @@ There is deliberately no keyboard shortcut. A `commands` entry would make Chrome
 
 ---
 
+## "No speech service in this browser"
+
+If the pill expands, you speak, and it stops with **No speech service in this browser**, the microphone is fine. Chrome exposes its speech API in browsers that have no speech service behind it, so recognition starts and fails instantly with `network` while you are online.
+
+| Browser | Speech recognition |
+|---|---|
+| **Chrome** | Works (Google's service) |
+| **Edge** | Works (Microsoft's service — a genuinely different backend) |
+| **Brave** | **Does not work.** Online speech is disabled by default and the API fails instantly |
+| **Vivaldi, Opera, plain Chromium** | **Does not work.** No Google speech backend |
+| **Firefox** | **Does not work.** Ships with the API disabled |
+
+**The fix is to use Chrome or Edge.** Nothing in the extension can add a speech service — it would mean bundling or calling a transcription API, which needs an account, a key, and would send your audio somewhere other than the browser. VoiceType deliberately does not do that.
+
+---
+
 ## If dictation does nothing
 
 Click the VoiceType icon and hit **Check my setup**. It tests the three things that can fail, in the right order, and tells you which one it is:

@@ -222,6 +222,12 @@
     background: rgba(120, 120, 128, 0.08);
   }
   .report[hidden] { display: none; }
+
+  #open-test {
+    color: #0071e3;
+    text-decoration: none;
+  }
+  #open-test:hover { text-decoration: underline; }
   .report .row { display: flex; gap: 7px; align-items: baseline; }
   .report .row + .row { margin-top: 5px; }
   .report .flag { flex: 0 0 auto; font-weight: 600; }
@@ -301,6 +307,7 @@
 
   <button class="diagnose" id="diagnose" type="button">Check my setup</button>
   <div class="report" id="report" role="status" aria-live="polite" hidden></div>
+  <p class="hint"><a href="#" id="open-test">Run the full speech test &rarr;</a></p>
 
   <p class="status" id="status" role="status" aria-live="polite"></p>
 

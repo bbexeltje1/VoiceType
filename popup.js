@@ -208,6 +208,22 @@ diagnoseButton.addEventListener('click', async () => {
   }
 });
 
+/**
+ * Opens the real speech test in its own tab. A popup cannot run a recognizer to
+ * a result: it closes the moment focus leaves, and the speech service needs a
+ * live document. The test page is served from the extension itself, so it needs
+ * no host permission and works offline.
+ */
+const testLink = document.getElementById('open-test');
+testLink.addEventListener('click', (event) => {
+  event.preventDefault();
+  try {
+    chrome.tabs.create({ url: chrome.runtime.getURL('speech-test.html') });
+  } catch {
+    testLink.textContent = 'Open chrome-extension://' + chrome.runtime.id + '/speech-test.html';
+  }
+});
+
 select.addEventListener('change', async () => {
   applyHint();
   try {
