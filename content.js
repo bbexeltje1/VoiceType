@@ -53,6 +53,14 @@
   const EDGE = 4;
 
   const STOP_CEILING = 350;
+  /**
+   * Used when stop is pressed before anything has been heard. Chrome can take
+   * well over a second to flush a phrase, so a short ceiling here would discard
+   * the very words the user just spoke.
+   */
+  const STOP_CEILING_PATIENT = 4000;
+  /** Extra time before a silent stop is declared stuck. */
+  const STALL_GRACE = 1500;
   const RESTART_DELAY = 260;
   const RESTART_FLOOR = 600;
   /** Consecutive network failures tolerated before a session is declared dead. */
@@ -65,6 +73,7 @@
     networkDead: 'No speech service in this browser — Chrome or Edge both work.',
     offline: 'You appear to be offline — dictation needs a connection.',
     insertFailed: 'Couldn’t insert text into that field.',
+    heardNothing: 'Heard nothing that time — try again.',
     fieldGone: 'That text field was closed before the text arrived.',
     language: 'That language is unavailable — using the browser default.',
     restarting: 'Language changed — restarting dictation…',
@@ -148,6 +157,7 @@
   let lastStartAt = 0;
   let restartTimer = 0;
   let restartDelay = RESTART_DELAY;
+  let stallTimer = 0;
   let flushTimer = 0;
   let audioFallbackNoticed = false;
   let networkFailures = 0;
@@ -1568,11 +1578,22 @@
     restartTimer = 0;
 
     /*
-     * Ask the recognizer to stop and let it flush the phrase in flight. The
-     * 350ms ceiling keeps the interaction instant even when the speech service
-     * is slow or silent; finalizeSession is idempotent either way.
+     * Ask the recognizer to stop and let it flush the phrase in flight.
+     *
+     * The short ceiling exists so the interaction feels instant, but it must
+     * never throw away speech. `onend` after stop() means the engine has
+     * finished delivering results, so that is the real signal; the timers are
+     * only a safety net. When nothing has been heard yet, wait much longer
+     * before giving up, because the words are often still in flight.
      */
-    flushTimer = setTimeout(() => finalizeSession({ silent }), STOP_CEILING);
+    const waitingForFirstWords = !transcript;
+    const ceiling = waitingForFirstWords ? STOP_CEILING_PATIENT : STOP_CEILING;
+    flushTimer = setTimeout(() => finalizeSession({ silent }), ceiling);
+
+    // Hard stop: if the engine neither answered nor ended, do not leave the
+    // capsule waiting. This never fires when onend arrives normally.
+    clearTimeout(stallTimer);
+    stallTimer = setTimeout(abandonStalledStop, ceiling + STALL_GRACE);
 
     if (recognition) {
       try {
@@ -1585,6 +1606,15 @@
     }
   }
 
+  /**
+   * A stop that never produced words and never ended: end the session cleanly
+   * rather than leaving a capsule that waits for ever.
+   */
+  function abandonStalledStop() {
+    if (state !== State.FINISHING) return;
+    finalizeSession({ silent: false });
+  }
+
   function finalizeSession({ silent = false } = {}) {
     if (finalizing) return;
     if (state !== State.FINISHING && state !== State.RECORDING) return;
@@ -1592,6 +1622,8 @@
 
     clearTimeout(flushTimer);
     flushTimer = 0;
+    clearTimeout(stallTimer);
+    stallTimer = 0;
     teardownRecognition();
     closeMicrophone();
     stopWaveLoop();
@@ -1609,6 +1641,15 @@
     state = State.VISIBLE;
     host.dataset.state = State.VISIBLE;
     setStatus(inserted ? 'Text inserted.' : text ? 'Nothing was inserted.' : 'Dictation stopped. No speech detected.');
+
+    /*
+     * A session that produced nothing used to be silent unless a screen reader
+     * was running. That is how "I spoke three times and got nothing" happens
+     * without the user ever learning that the words were not captured.
+     */
+    if (!inserted && !silent) {
+      notice(text ? COPY.insertFailed : COPY.heardNothing, 3600);
+    }
     queueDock();
     if (inserted) pulseInserted();
 
