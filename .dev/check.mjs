@@ -305,6 +305,38 @@ for (const name of fnNames) {
 }
 pass(`${fnNames.length} functions, all reachable`);
 
+/* -------------------------------------------------- update scripts (ps1) */
+console.log('\nupdate.ps1 / check-update.ps1');
+for (const script of ['update.ps1', 'check-update.ps1']) {
+  if (!fs.existsSync(path.join(root, script))) { fail(`${script} is missing`); continue; }
+  const text = fs.readFileSync(path.join(root, script), 'utf8');
+
+  // PowerShell 5.1 decodes .ps1 as ANSI: a typographic character inside a
+  // string literal corrupts the script. Keep the files pure ASCII.
+  const nonAscii = [...text].filter((ch) => ch.charCodeAt(0) > 126);
+  if (nonAscii.length) {
+    fail(`${script} contains non-ASCII characters: ${[...new Set(nonAscii)].join(' ')}`);
+  } else {
+    pass(`${script} is pure ASCII`);
+  }
+
+  // The install folder must be stable, or Chrome treats an update as a new
+  // extension and the user loses their granted microphone permissions.
+  if (!/VoiceType'\\?\)?/.test(text) && !/\$env:USERPROFILE/.test(text)) {
+    fail(`${script} does not resolve a home-relative install folder`);
+  }
+  if (/Expand-Archive/.test(text)) {
+    fail(`${script} uses Expand-Archive, which cannot flatten GitHub's wrapper folder`);
+  }
+  // update.ps1 must stamp the commit that check-update.ps1 reads.
+  if (script === 'update.ps1' && !/\.version/.test(text)) fail('update.ps1 does not write a.version stamp');
+  if (script === 'check-update.ps1' && !/\.version/.test(text)) fail('check-update.ps1 does not read the.version stamp');
+}
+if (read('update.ps1').includes('commit=') && !read('check-update.ps1').includes('commit=')) {
+  fail('the commit stamp written by update.ps1 is never read by check-update.ps1');
+}
+pass('update and check share the same install folder and stamp');
+
 /* ------------------------------------------------------- background/popup */
 console.log('\npopup.js');
 new vm.Script(read('popup.js'), { filename: 'popup.js' });

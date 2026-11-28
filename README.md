@@ -33,10 +33,49 @@ VoiceType/
 │   └── icon128.png        Full 7-bar envelope
 ├── .dev/
 │   └── check.mjs          Static checks: manifest, CSS syntax, geometry, keystroke safety
+├── update.ps1             Installs / updates from GitHub in place
+├── check-update.ps1       Reports whether a newer version exists
 └── README.md
 ```
 
 Nothing else is required. There is no `package.json`, no bundler, no transpiler, no service worker and no network dependency at runtime. The only permission is `storage`, for your language preference.
+
+---
+
+## Updating
+
+An unpacked extension cannot update itself. Chrome's automatic extension updates only apply to extensions published in the Web Store, and an extension cannot poll GitHub from the pages you visit — that would mean asking for permission to fetch arbitrary URLs on every site, which this extension deliberately does not do. So the update path is two small scripts:
+
+```powershell
+# once, after downloading:
+cd $env:USERPROFILE\VoiceType
+powershell -ExecutionPolicy Bypass -File .\update.ps1
+
+# later, whenever you want the latest:
+.\update.ps1
+```
+
+`update.ps1` downloads the branch, verifies the new `manifest.json`, and replaces the files **in place**. Then reload:
+
+1. `chrome://extensions`
+2. click ↻ on VoiceType
+3. refresh the tab you dictate into (`Ctrl+R`)
+
+To see whether there is anything to install:
+
+```powershell
+.\check-update.ps1
+```
+
+It prints the installed and remote versions plus commit stamps, and exits `1` when an update is available — useful for chaining (`if (check-update.ps1) { update.ps1 }`).
+
+**Why the folder path matters.** Chrome identifies an unpacked extension by the folder it was loaded from, not by its name. If an update unpacked to `VoiceType-main` or `VoiceType-arena-1a2b3c` while Chrome had `VoiceType`, Chrome would see a *new* extension — you would lose the toolbar pin **and the microphone permissions you granted per site**. `update.ps1` therefore reuses the existing install folder wherever it finds it, unzips GitHub's wrapper folder away, and never deletes anything it did not ship.
+
+**Pin a release instead of following a branch.** Tags update only when you ask:
+
+```powershell
+.\update.ps1 -Branch v1.0.0
+```
 
 ---
 
