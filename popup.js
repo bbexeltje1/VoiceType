@@ -167,6 +167,16 @@ function localSpeechApi() {
   return { available, install };
 }
 
+/**
+ * The language to ask on-device speech for. Brave serves English only and
+ * answers 'unavailable' for anything it cannot serve, so requesting nl-NL there
+ * would hide a perfectly usable English model.
+ */
+function onDeviceLanguage() {
+  if (navigator.brave) return 'en-US';
+  return select.value && select.value !== 'auto' ? select.value : (navigator.language || 'en-US');
+}
+
 function checkSpeechSupport() {
   if (!RecognitionApi) {
     return { ok: false, text: 'This browser exposes no speech recognition at all.' };
@@ -175,7 +185,7 @@ function checkSpeechSupport() {
     return {
       ok: false,
       tone: 'warn',
-      text: 'Brave has no online speech service. It needs on-device speech instead.'
+      text: 'Brave has no online speech service. On-device speech is the route.'
     };
   }
   return { ok: true, text: 'The browser has a speech engine.' };
@@ -191,7 +201,7 @@ async function checkLocalSpeech() {
   if (!supportsLocalSpeech) {
     return { state: 'unsupported', text: 'This browser does not offer on-device speech.' };
   }
-  const lang = select.value && select.value !== 'auto' ? select.value : (navigator.language || 'en-US');
+  const lang = onDeviceLanguage();
   const { available } = localSpeechApi();
   let status;
   try {
@@ -203,7 +213,8 @@ async function checkLocalSpeech() {
     return { state: 'available', lang, text: `Ready on this device (${lang}).` };
   }
   if (status === 'downloadable') {
-    return { state: 'downloadable', lang, text: `A ${lang} pack can be downloaded (about 60 MB).` };
+    const size = navigator.brave ? 'about 636 MB' : 'one time';
+    return { state: 'downloadable', lang, text: `Speech model available to download (${size}).` };
   }
   if (status === 'downloading') {
     return { state: 'downloading', lang, text: `The ${lang} pack is still downloading.` };
@@ -230,6 +241,32 @@ function installWithTimeout(lang, ms = 180000) {
   return Promise.race([work, timeout]);
 }
 
+/**
+ * Bravo's on-device speech ships behind a feature that is being rolled out to
+ * 25% of installs, so on many builds nothing downloads until it is switched on
+ * by hand. The popup is the only place a user will look, so the two settings
+ * are spelled out there rather than buried in a README.
+ */
+function braveSteps() {
+  const box = document.createElement('div');
+  box.className = 'advice';
+  const title = document.createElement('div');
+  title.textContent = 'To turn it on in Brave:';
+  const list = document.createElement('ol');
+  list.className = 'steps-inline';
+  for (const step of [
+    'Open brave://flags and set "Brave On-Device Speech Recognition" to Enabled, then relaunch.',
+    'Open brave://settings/privacy and set "On-device speech recognition" to English (it downloads about 636 MB).',
+    'Come back here and press Check my setup again.'
+  ]) {
+    const item = document.createElement('li');
+    item.textContent = step;
+    list.appendChild(item);
+  }
+  box.append(title, list);
+  return box;
+}
+
 function renderLocalRow(local, onInstall) {
   const base = {
     available: { flag: 'On-device', tone: 'ok', text: local.text },
@@ -240,7 +277,7 @@ function renderLocalRow(local, onInstall) {
   }[local.state] || { flag: 'On-device', tone: 'bad', text: local.text };
 
   const line = row(base.flag, base.tone, base.text);
-  if (local.state === 'downloadable' && onInstall) {
+  if ((local.state === 'downloadable' || local.state === 'downloading') && onInstall) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'install';
@@ -273,7 +310,9 @@ async function runDiagnosis() {
   } else if (local.state === 'available') {
     advice = 'On-device speech is installed, so dictation works here without any speech server. Talk into the pill.';
   } else if (local.state === 'downloadable') {
-    advice = 'Your browser has no online speech service, but it can transcribe on this computer. Download the pack below \u2014 about 60 MB, one time.';
+    advice = navigator.brave
+      ? 'Brave has no online speech service, but it can transcribe on this computer. Press the button below and allow Brave to download its model \u2014 about 636 MB, one time. Then dictation works normally.'
+      : 'Your browser has no online speech service, but it can transcribe on this computer. Download the pack below \u2014 one time.';
   } else if (local.state === 'downloading') {
     advice = 'The speech pack is still downloading. Give it a minute, then check again.';
   } else if (speech.ok) {
@@ -285,6 +324,9 @@ async function runDiagnosis() {
   report.textContent = '';
   rows.forEach((r) => report.appendChild(row(r.flag, r.tone, r.text)));
   report.appendChild(renderLocalRow(local, installPack));
+  if (navigator.brave && local.state !== 'available') {
+    report.appendChild(braveSteps());
+  }
   if (advice) {
     const tip = document.createElement('div');
     tip.className = 'advice';
@@ -294,22 +336,71 @@ async function runDiagnosis() {
   report.hidden = false;
 }
 
+/**
+ * Brave answers available() with 'downloadable' until the ~636 MB model is on
+ * disk, and the download only starts after its permission prompt is allowed.
+ * Polling is therefore the only way to know when the pack is genuinely usable;
+ * a single install() call can resolve long before the model arrives.
+ */
+function waitForLocalModel(lang, ms = 240000) {
+  const { available } = localSpeechApi();
+  const started = Date.now();
+  return new Promise((resolve) => {
+    const step = async () => {
+      let status = 'unknown';
+      try {
+        status = await available.call(RecognitionApi, { langs: [lang], processLocally: true });
+      } catch { /* treated below as not ready */ }
+      if (status === 'available') return resolve('available');
+      if (Date.now() - started > ms) return resolve(status);
+      setTimeout(step, 3000);
+      return undefined;
+    };
+    step();
+  });
+}
+
 async function installPack(button, lang) {
   button.disabled = true;
-  button.textContent = 'Downloading\u2026';
+  button.textContent = 'Waiting\u2026';
+
+  const note = document.createElement('div');
+  note.className = 'advice';
+  note.textContent = navigator.brave
+    ? 'Brave will ask permission to download its speech model (about 636 MB). Allow it, then keep this window open.'
+    : 'Downloading the speech pack. This can take a few minutes.';
+  report.appendChild(note);
+
   const result = await installWithTimeout(lang);
+
   if (result === 'timeout' || result === false) {
-    button.textContent = 'Download unavailable';
-    const note = document.createElement('div');
-    note.className = 'advice';
-    note.textContent = result === 'timeout'
-      ? 'This browser did not download the pack. It has no on-device speech model, so use Chrome or Edge.'
-      : 'The download failed. Try again, or use Chrome or Edge.';
-    report.appendChild(note);
-  } else {
-    button.textContent = 'Installed';
-    await runDiagnosis();
+    button.textContent = 'Not available';
+    note.textContent = 'This browser would not download a speech model, so on-device speech cannot work here. Chrome and Edge both have working speech.';
+    return;
   }
+
+  // install() resolving is not the same as the model being usable.
+  button.textContent = 'Downloading\u2026';
+  note.textContent = 'Downloading the model. This window must stay open.';
+  const finalStatus = await waitForLocalModel(lang);
+
+  if (finalStatus !== 'available') {
+    button.textContent = 'Not ready';
+    note.textContent = 'The model has not finished downloading. Leave Brave running for a few minutes, then check again.';
+    return;
+  }
+
+  // Tell the content scripts to use on-device speech from now on, and to
+  // re-probe, so the next dictation uses the model that just landed.
+  try {
+    await new Promise((resolve) => {
+      chrome.storage.local.set({ preferLocal: true }, () => resolve());
+    });
+  } catch { /* the opt-in only affects which engine is preferred */ }
+
+  button.textContent = 'Ready';
+  note.textContent = 'On-device speech is installed. Dictation now runs on this computer, with no speech server.';
+  await runDiagnosis();
 }
 
 diagnoseButton.addEventListener('click', async () => {

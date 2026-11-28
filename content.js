@@ -74,7 +74,9 @@
     braveNoSpeech: 'Brave has no speech service. Chrome and Edge both do.',
     localReady: 'Using on-device speech — nothing leaves this computer.',
     localNeeded: 'On-device speech is not set up yet — open VoiceType settings.',
-    localUnavailable: 'On-device speech is unavailable for this language.'
+    localUnavailable: 'On-device speech is unavailable for this language.',
+    localPrompt: 'Allow the speech model. Open VoiceType settings.',
+    localDownloading: 'Speech model downloading. Try again in a minute.'
   });
 
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
@@ -157,6 +159,8 @@
   let localSpeech = 'unknown';
   /** Words required for an on-device install, kept so the popup can offer it. */
   let localLang = '';
+  /** Set by the popup after the user installs a pack. Sticky across sessions. */
+  let preferLocal = false;
   let releasedMicForNetwork = false;
 
   /* --- Audio ------------------------------------------------------------- */
@@ -237,13 +241,16 @@
    */
   function readPersistedPreference() {
     try {
-      const read = chrome.storage.local.get({ language: 'auto' }, (items) => {
+      const read = chrome.storage.local.get({ language: 'auto', preferLocal: false }, (items) => {
         if (chrome.runtime.lastError || !items) return;
         applyStoredLanguage(items.language);
+        preferLocal = items.preferLocal === true;
       });
       if (read && typeof read.then === 'function') {
         read.then((items) => {
-          if (items) applyStoredLanguage(items.language);
+          if (!items) return;
+          applyStoredLanguage(items.language);
+          preferLocal = items.preferLocal === true;
         }, () => {});
       }
     } catch {
@@ -258,7 +265,14 @@
 
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area !== 'local' || !changes.language) return;
+      if (area !== 'local') return;
+      if (changes.preferLocal) {
+        preferLocal = changes.preferLocal.newValue === true;
+        // Re-probe so the next session knows whether the pack really landed.
+        if (preferLocal && supportsLocal) probeLocalSpeech();
+        return;
+      }
+      if (!changes.language) return;
       preference = changes.language.newValue || 'auto';
       if (state === State.RECORDING) {
         sessionLanguage = resolveLanguage();
@@ -1219,8 +1233,14 @@
       );
       serviceProvenDead = true;
       // What to say depends on whether this build HAS on-device speech.
-      if (supportsLocal && localSpeech !== 'available') {
-        notice(COPY.localNeeded, 6500);   // the pack exists but is not installed
+      if (supportsLocal && localSpeech === 'downloadable') {
+        notice(COPY.localPrompt, 6500);       // Brave can offer a model to install
+      }
+      else if (supportsLocal && localSpeech === 'downloading') {
+        notice(COPY.localDownloading, 6500);
+      }
+      else if (supportsLocal && !preferLocal) {
+        notice(COPY.localNeeded, 6500);       // the model exists but is not on disk
       }
       else if (navigator.brave) {
         notice(COPY.braveNoSpeech, 6500);
@@ -1247,7 +1267,14 @@
       localSpeech = 'unavailable';
       return Promise.resolve(localSpeech);
     }
-    const wanted = lang || sessionLanguage || navigator.language || 'en-US';
+    /*
+     * Brave's on-device policy serves English only, and it refuses a tag it
+     * cannot serve. Asking for nl-NL or en-GB there returns 'unavailable' even
+     * when the English model is installed, which would look exactly like
+     * "no on-device speech" and silently disable the one path that works.
+     * Ask for the model's own language instead.
+     */
+    const wanted = resolveLocalLanguage(lang);
     localLang = wanted;
     let probe;
     try {
@@ -1271,9 +1298,28 @@
     );
   }
 
-  /** Whether this session should ask the recognizer to stay on the device. */
+  /**
+   * The tag to request on-device speech for. Brave ships an English model, so
+   * English is requested there whatever the page language is. Chrome has
+   * per-language packs, so its own tag is used.
+   */
+  function resolveLocalLanguage(lang) {
+    if (navigator.brave) return 'en-US';
+    return lang || sessionLanguage || navigator.language || 'en-US';
+  }
+
+  /**
+   * Whether this session should ask the recognizer to stay on the device.
+   *
+   * In Brave the route is: the popup calls install() for a pack, Brave shows its
+   * permission prompt, and on Allow the ~636 MB model downloads. The page-side
+   * probe can still read 'downloadable' while that settles, and a probe that
+   * fails cannot be allowed to veto the only working path. So an explicit
+   * opt-in, stored by the popup, keeps on-device on until it is turned off.
+   */
   function shouldUseLocal() {
-    return supportsLocal && localSpeech === 'available';
+    if (!supportsLocal) return false;
+    return localSpeech === 'available' || preferLocal;
   }
 
   function buildRecognition() {

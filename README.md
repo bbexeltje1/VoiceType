@@ -165,36 +165,31 @@ There is deliberately no keyboard shortcut. A `commands` entry would make Chrome
 
 ---
 
-## "No speech service in this browser"
+## Making it work in Brave
 
-If the pill expands, you speak, and it stops with **No speech service in this browser**, the microphone is fine. Chrome exposes its speech API in browsers that have no speech service behind it, so recognition starts and fails instantly with `network` while you are online.
+Brave ships the speech API but **no speech server**, so the cloud path fails instantly with `network`. Brave's answer is **on-device speech**: recognition runs on your own machine and no server is involved. It is available on Brave 1.100.58+ but is **rolled out to about 25% of installs**, and the model is ~636 MB, downloaded only after you allow it.
 
-| Browser | Speech recognition |
-|---|---|
-| **Chrome** | Works (Google's service) |
-| **Edge** | Works (Microsoft's service — a genuinely different backend) |
-| **Brave** | **Does not work.** Online speech is disabled by default and the API fails instantly |
-| **Vivaldi, Opera, plain Chromium** | **Does not work.** No Google speech backend |
-| **Firefox** | **Does not work.** Ships with the API disabled |
+### Step 1 — turn on Brave's on-device speech
 
-### On-device speech (the Brave route)
+1. `brave://flags` → set **Brave On-Device Speech Recognition** to **Enabled** → **Relaunch**
+2. `brave://settings/privacy` → **On-device speech recognition** → **English** (downloads ~636 MB, once)
+3. Wait for `brave://components` to show **Brave On-Device Speech Models** with a real version (usually a minute)
 
-Modern Chromium can transcribe **on your own machine** with no speech server at all. VoiceType uses it automatically when a language pack is installed: the pill sets `processLocally`, audio never leaves the computer, and a browser with no speech backend can still dictate.
+### Step 2 — point VoiceType at it
 
-Open the popup and click **Check my setup**. The **On-device** row tells you which case you are in:
+Open the VoiceType popup → **Check my setup**. The **On-device** row should read **Ready on this device**. If it offers a button, press **Download speech pack** and allow Brave's prompt.
 
-| Row says | Meaning |
-|---|---|
-| `Ready on this device` | Dictation works here, offline. Just use the pill |
-| `A <lang> pack can be downloaded` | Press **Download speech pack** (~60 MB, one time) |
-| `No on-device pack for <lang>` | This language has no local model; try English, or use Chrome |
-| `This browser does not offer on-device speech` | Cloud only — that browser must be Chrome or Edge |
+Then click into any text box, tap the mic, speak, stop.
 
-The pack download is explicit and never silent: nothing is fetched until you press the button, and if the browser cannot provide a pack the button says so rather than spinning for ever.
+### If the row says it is not offered
 
-**Otherwise the fix is to use Chrome or Edge.** Nothing in the extension can add a speech service — it would mean bundling or calling a transcription API, which needs an account, a key, and would send your audio somewhere other than the browser. VoiceType deliberately does not do that.
+That Brave build cannot do on-device speech, and Brave cannot reach a speech server either — so **Chrome or Edge is the only route**. Both work with no setup.
+
+> VoiceType asks Brave for English on purpose. Brave's policy serves English only and answers `unavailable` for any other tag, so asking for `nl-NL` would hide a working English model.
 
 ---
+
+## "No speech service in this browser"
 
 ## If dictation does nothing
 

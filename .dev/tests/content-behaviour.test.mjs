@@ -52,8 +52,10 @@ check('Brave is detected via navigator.brave', /navigator\.brave/.test(src));
   const body = deadBranch ? deadBranch[1] : '';
   check('the verdict consults on-device availability before blaming the network',
     /supportsLocal/.test(body), body.trim().slice(0, 80));
-  check('a downloadable pack is reported as "not set up", not as a network fault',
-    /localNeeded/.test(body), body.trim().slice(0, 80));
+  check('a downloadable model is reported as an offer, not a network fault',
+    /localPrompt/.test(body), body.trim().slice(0, 80));
+  check('a downloading model is reported as downloading',
+    /localDownloading/.test(body), body.trim().slice(0, 80));
 }
 
 /* --- service-not-allowed is not blamed on the microphone ------------------- */
@@ -77,12 +79,20 @@ check('the console diagnostic includes the last error code',
     /'processLocally' in \(Recognition\.prototype/.test(src));
   check('availability is queried before an on-device session is claimed',
     /AVAILABLE_FN\.call/.test(src) && /processLocally: true/.test(src));
-  check('a pack is only trusted when available() says "available"',
+  check('on-device is used when available() says so',
     /localSpeech === 'available'/.test(src));
+  check('an explicit user opt-in also enables on-device (Brave prompt path)',
+    /preferLocal/.test(src) && /return localSpeech === 'available' \|\| preferLocal;/.test(src));
+  check('the opt-in is persisted, so it survives a reload',
+    /preferLocal: false/.test(src) && /items\.preferLocal/.test(src));
+  check('the opt-in triggers a fresh probe',
+    /changes\.preferLocal[\s\S]{0,200}?probeLocalSpeech\(\)/.test(src));
   check('processLocally is set on the recognizer',
     /rec\.processLocally = true/.test(src));
   check('the probe runs before the first click',
     /if \(supportsLocal\) probeLocalSpeech\(\);/.test(src));
+  check('Brave is asked for English, because it serves English only',
+    /if \(navigator\.brave\) return 'en-US';/.test(src));
   check('a slow probe never blocks the click',
     !/await probeLocalSpeech/.test(src));
   check('install() is never called from the page itself',
