@@ -68,7 +68,10 @@
     fieldGone: 'That text field was closed before the text arrived.',
     language: 'That language is unavailable — using the browser default.',
     restarting: 'Language changed — restarting dictation…',
-    noField: 'Click into a text field first.'
+    noField: 'Click into a text field first.',
+    failed: 'Dictation stopped: %s',
+    noSpeech: 'This browser has no speech service. Try Chrome or Edge.',
+    braveNoSpeech: 'Brave turns online speech off. Try Chrome or Edge.'
   });
 
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
@@ -122,6 +125,8 @@
   let flushTimer = 0;
   let audioFallbackNoticed = false;
   let networkFailures = 0;
+  /** Last recognizer error code, so the console names the real cause. */
+  let lastErrorName = '';
   let releasedMicForNetwork = false;
 
   /* --- Audio ------------------------------------------------------------- */
@@ -1165,10 +1170,10 @@
 
     if (networkFailures >= NETWORK_FAILURE_LIMIT && !transcript) {
       console.warn(
-        '[VoiceType] Chrome\'s speech service is unreachable after %d attempts. ' +
+        '[VoiceType] Speech service failed after %d attempts (last error: %s). ' +
         'Recognition lang: %s. Online: %s. Check VPN, firewall or DNS filtering, ' +
         'try Microsoft Edge (different service), and restart Chrome fully.',
-        networkFailures, sessionLanguage || '(browser default)', navigator.onLine
+        networkFailures, lastErrorName || 'network', sessionLanguage || '(browser default)', navigator.onLine
       );
       notice(COPY.networkDead, 6000);
       stopSession({ silent: true });
@@ -1225,10 +1230,22 @@
     };
 
     rec.onerror = (event) => {
+      lastErrorName = event.error || '';
       switch (event.error || '') {
         case 'not-allowed':
-        case 'service-not-allowed':
           notice(COPY.denied, 4200);
+          stopSession({ silent: true });
+          break;
+
+        case 'service-not-allowed':
+          /*
+           * Not a microphone problem. The browser refused to use the speech
+           * service itself - typical on Brave (online recognition is disabled
+           * by default) and on builds pointed at a speech endpoint that is
+           * blocked. Reporting it as "mic blocked" sends people to the wrong
+           * settings page, so name the real cause.
+           */
+          notice(navigator.brave ? COPY.braveNoSpeech : COPY.noSpeech, 5200);
           stopSession({ silent: true });
           break;
 

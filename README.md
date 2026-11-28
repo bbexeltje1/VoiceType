@@ -158,6 +158,21 @@ There is deliberately no keyboard shortcut. A `commands` entry would make Chrome
 
 ---
 
+## If dictation does nothing
+
+Click the VoiceType icon and hit **Check my setup**. It tests the three things that can fail, in the right order, and tells you which one it is:
+
+| What it reports | What it means | Fix |
+|---|---|---|
+| Microphone blocked | The site never got mic permission | Click the padlock in the address bar, allow Microphone, reload |
+| No speech service | The browser has no speech engine, or it is switched off | Use Chrome or Edge. Brave needs online speech enabled in settings |
+| Offline | Chrome sends audio to a cloud service | Get back online |
+| All three green, still silent | The mic works but the speech server is unreachable | VPN, corporate firewall or DNS filter — try another network |
+
+**The extension never says "service unavailable."** If you see that message, it comes from the page you are on, not from VoiceType. The extension's own messages are listed above, plus *Speech service unreachable — retrying…* and *Can't reach Chrome's speech service. Check VPN/firewall, then try again.*
+
+---
+
 ## Design notes
 
 - **One shadow root, zero leakage.** All UI is inside a custom element's shadow root; `content.css` cannot reach the page and the page cannot reach it. The stylesheet is a `chrome-extension://` `<link>` declared in `web_accessible_resources` — no fetch, no inlined CSS blob, no page CSP exposure.
