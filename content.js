@@ -61,8 +61,10 @@
   const STOP_CEILING_PATIENT = 4000;
   /** Extra time before a silent stop is declared stuck. */
   const STALL_GRACE = 1500;
-  const RESTART_DELAY = 260;
-  const RESTART_FLOOR = 600;
+  /** Restart delay after a normal engine end; keep the gap inaudible. */
+  const RESTART_DELAY = 40;
+  /** Minimum spacing between start() calls, only to avoid a state race. */
+  const RESTART_FLOOR = 150;
   /** Consecutive network failures tolerated before a session is declared dead. */
   const NETWORK_FAILURE_LIMIT = 3;
 
@@ -155,6 +157,10 @@
   let transcript = '';     // finished phrases accumulated across restarts
   /** The phrase still marked interim; kept so a session that never finalises still inserts. */
   let interimTranscript = '';
+  /** Finalized phrases of this session, in order, for the live display. */
+  let finalPhrases = [];
+  /** The phrase currently being recognized, replaced on every interim event. */
+  let draftPhrase = '';
   let lastEndAt = 0;
   let lastStartAt = 0;
   let restartTimer = 0;
@@ -483,11 +489,24 @@
   }
 
   /**
-   * Draw the phrase being heard, so silence and a broken engine look different.
-   * The text is capped: a runaway interim would otherwise grow the shadow DOM
-   * on every keystroke of speech.
+   * Everything heard so far in this session, oldest first. FINAL phrases are
+   * committed words; the draft is the phrase still being recognized.
+   *
+   * The previous version showed only the last 90 characters of the interim
+   * phrase, which is why long dictation appeared to show "a part of it, then
+   * dots": it was literally truncating, and it discarded every finalized word
+   * the moment the next phrase began.
    */
-  function showLiveWords(text) {
+  function liveText() {
+    return appendPhrase(finalPhrases.join(' '), draftPhrase).trim();
+  }
+
+  /**
+   * Draw what has been heard. The element scrolls to keep the newest words in
+   * view; the text is never truncated, because someone dictating a paragraph
+   * wants to watch it grow.
+   */
+  function showLiveWords() {
     if (!shadow) return;
     if (!liveEl) {
       liveEl = document.createElement('span');
@@ -495,10 +514,10 @@
       liveEl.setAttribute('aria-hidden', 'true');
       shadow.appendChild(liveEl);
     }
-    const trimmed = text.replace(/\s+/g, ' ').trim();
-    const tail = trimmed.length > 90 ? `…${trimmed.slice(-89)}` : trimmed;
-    liveEl.textContent = tail;
-    liveEl.classList.toggle('is-on', Boolean(tail));
+    const text = liveText();
+    liveEl.textContent = text;
+    liveEl.classList.toggle('is-on', Boolean(text));
+    if (text) liveEl.scrollTop = liveEl.scrollHeight;
   }
 
   function setStatus(text) {
@@ -1403,7 +1422,11 @@
         if (!alternative) continue;
         if (result.isFinal) {
           const phrase = alternative.transcript.trim();
-          if (phrase) transcript = appendPhrase(transcript, phrase);
+          if (phrase) {
+            finalPhrases.push(phrase);
+            transcript = appendPhrase(transcript, phrase);
+          }
+          draftPhrase = '';   // committed: the next phrase starts clean
           burst += 0.55;
         } else {
           /*
@@ -1416,7 +1439,10 @@
            * then thrown away - "I spoke nine times and got nothing".
            */
           const draft = alternative.transcript.trim();
-          if (draft) interimTranscript = draft;
+          if (draft) {
+            draftPhrase = draft;
+            interimTranscript = draft;   // last resort if the engine never finalizes
+          }
           burst += 0.18;
         }
       }
@@ -1424,7 +1450,7 @@
         networkFailures = 0;   // the service answered: it is reachable
         serviceProvenDead = false;
       }
-      if (state === State.RECORDING) showLiveWords(interimTranscript || transcript);
+      if (state === State.RECORDING) showLiveWords();
       if (burst && state === State.RECORDING) cadence = Math.min(1, cadence + burst);
     };
 
@@ -1521,11 +1547,21 @@
     }
   }
 
+  /**
+   * Restart immediately after an engine-initiated end.
+   *
+   * The only reason to wait is to avoid a start/stop race (InvalidStateError).
+   * The old code always waited at least 260 ms, plus a 600 ms floor measured
+   * from the previous start, plus exponential backoff after any failure - and
+   * across a long dictation those gaps are minutes of silence that the engine
+   * never heard. That is why text arrived in fragments and then lagged behind.
+   */
   function scheduleRestart() {
     clearTimeout(restartTimer);
+    // A floor only guards the race; it must stay far below the old 600 ms.
     const spacing = Math.max(0, RESTART_FLOOR - (now() - lastStartAt));
     const backoff = Math.max(0, restartDelay - (now() - lastEndAt));
-    const delay = Math.max(RESTART_DELAY, spacing, backoff);
+    const delay = backoff > RESTART_DELAY ? Math.max(backoff, spacing) : Math.min(RESTART_DELAY, Math.max(spacing, 40));
 
     restartTimer = setTimeout(() => {
       restartTimer = 0;
@@ -1583,6 +1619,8 @@
 
     transcript = '';
     interimTranscript = '';
+    finalPhrases = [];
+    draftPhrase = '';
     audioFallbackNoticed = false;
     networkFailures = 0;
     releasedMicForNetwork = false;
@@ -1671,6 +1709,9 @@
     const text = (transcript.trim() || interimTranscript.trim());
     transcript = '';
     interimTranscript = '';
+    finalPhrases = [];
+    draftPhrase = '';
+    showLiveWords();   // now empty: clears the text from the pill
 
     let inserted = false;
     if (text) {
@@ -1678,7 +1719,6 @@
       if (!inserted && !silent) notice(COPY.insertFailed);
     }
 
-    showLiveWords('');
     renderBars(ENVELOPE.map(() => 0));
     state = State.VISIBLE;
     host.dataset.state = State.VISIBLE;

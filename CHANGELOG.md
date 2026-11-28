@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.2.0 — live text that keeps up
+
+### Fixed
+- **The live text no longer truncates or resets.** The pill showed only the last
+  90 characters of the current phrase, and replaced the whole line whenever a
+  new phrase began, so everything already finalized vanished. It now shows the
+  whole session, wrapped, scrolling to the newest words.
+- **Speech is no longer lost between restarts.** When the engine ended a
+  session, the recognizer was torn down and only restarted after 260 ms, plus a
+  600 ms floor and exponential backoff. Nothing recorded during those gaps,
+  which is why long dictation arrived in fragments and then lagged behind.
+  Restart is now 40 ms, with a 150 ms race guard.
+- Removed a duplicated reset that cleared the text buffers twice.
+
+### Note
+Late text is a real property of the browser engines, not only of this
+extension: Chrome finalizes phrases in batches, and the on-device model is
+slower than the cloud one. What changed here is that the extension no longer
+adds gaps of its own, and no longer hides the words it already has.
+
 ## 1.1.0 — first release
 
 The first version that works in Brave, and the first one tagged.

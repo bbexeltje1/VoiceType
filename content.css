@@ -438,21 +438,28 @@
   position: absolute;
   top: calc(var(--vt-height) + 6px);
   right: 4px;
-  max-width: min(300px, calc(100vw - 24px));
+  width: min(340px, calc(100vw - 24px));
+  max-height: 116px;
   box-sizing: border-box;
-  padding: 5px 9px;
-  border-radius: 9px;
+  padding: 6px 10px;
+  border-radius: 10px;
   background: var(--vt-notice-bg);
   color: var(--vt-notice-fg);
-  font: 500 11px/1.35 inherit;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font: 500 11.5px/1.4 inherit;
+  letter-spacing: 0.005em;
+  /* Wrap, and grow upward to a cap. Truncating a paragraph mid-dictation made
+     it look like the extension had lost the text. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  scrollbar-width: none;
   opacity: 0;
   transform: translateY(-3px);
   transition: opacity 140ms ease, transform 140ms ease;
   pointer-events: none;
 }
+
+.vt-live::-webkit-scrollbar { width: 0; height: 0; }
 
 .vt-live.is-on { opacity: 1; transform: translateY(0); }
 
