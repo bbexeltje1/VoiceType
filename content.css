@@ -1,0 +1,566 @@
+/* ==========================================================================
+   VoiceType — content.css
+   --------------------------------------------------------------------------
+   Every rule in this file lives inside a shadow root. It cannot reach the host
+   page, and the host page cannot reach it. The only tie between JavaScript and
+   CSS is the set of :host attributes written by content.js:
+
+     :host([data-state])   idle | visible | recording | finishing
+     :host([data-edge])    bottom | top        ← which edge is pinned
+     :host([data-theme])   light | dark        ← sampled from the page behind
+     :host([data-dock])    inside | above | below
+
+   Geometry: the :host is a zero-size fixed anchor. The .vt-shell hangs off its
+   right edge, so when the capsule grows from 32px to 94px the animation extends
+   leftwards and never moves the pinned corner on the right.
+   ========================================================================== */
+
+:host {
+  /* Motion */
+  --vt-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --vt-morph: 220ms var(--vt-ease);
+
+  /* Geometry */
+  --vt-idle: 32px;
+  --vt-capsule: 96px;
+  --vt-height: 32px;
+  --vt-radius: 999px;
+  --vt-stop: 22px;
+  --vt-gap: 6px;
+
+  /* Bars (mirrors ENVELOPE in content.js) */
+  --vt-bar-min: 3px;
+  --vt-bar-max: 18px;
+
+  /* Light palette — frosted white on light pages */
+  --vt-bg: rgba(255, 255, 255, 0.72);
+  --vt-bg-solid: #ffffff;
+  --vt-fg: #1c1c1e;
+  --vt-fg-soft: rgba(28, 28, 30, 0.55);
+  --vt-border: rgba(0, 0, 0, 0.09);
+  --vt-border-strong: rgba(0, 0, 0, 0.16);
+  --vt-hairline: rgba(255, 255, 255, 0.65);
+  --vt-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.06),
+    0 6px 16px -4px rgba(0, 0, 0, 0.18),
+    0 14px 32px -12px rgba(0, 0, 0, 0.22);
+  --vt-bar: #3a3a3c;
+  --vt-bar-glow: rgba(0, 0, 0, 0.05);
+  --vt-stop-bg: rgba(255, 59, 48, 0.12);
+  --vt-stop-fg: #e0241a;
+  --vt-stop-bg-hover: rgba(255, 59, 48, 0.2);
+  --vt-focus: 0 0 0 3px rgba(10, 132, 255, 0.35);
+  --vt-notice-bg: rgba(28, 28, 30, 0.86);
+  --vt-notice-fg: #ffffff;
+  --vt-ring: rgba(255, 59, 48, 0.28);
+  --vt-hover: rgba(0, 0, 0, 0.055);
+}
+
+/* Reset the host before anything else, then (re)declare the tokens that the
+   `all: initial` shorthand would otherwise erase. */
+:host {
+  all: initial;
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  display: block;
+  z-index: 2147483647;
+  pointer-events: none;
+  direction: ltr;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  contain: layout style;
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text",
+    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+/* Dark palette — explicit from the sampled page background… */
+:host([data-theme="dark"]) {
+  --vt-bg: rgba(38, 38, 42, 0.66);
+  --vt-bg-solid: #1c1c1e;
+  --vt-fg: #f5f5f7;
+  --vt-fg-soft: rgba(245, 245, 247, 0.6);
+  --vt-border: rgba(255, 255, 255, 0.12);
+  --vt-border-strong: rgba(255, 255, 255, 0.22);
+  --vt-hairline: rgba(255, 255, 255, 0.14);
+  --vt-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.4),
+    0 8px 20px -6px rgba(0, 0, 0, 0.6),
+    0 16px 40px -16px rgba(0, 0, 0, 0.7);
+  --vt-bar: #f2f2f7;
+  --vt-bar-glow: rgba(255, 255, 255, 0.08);
+  --vt-stop-bg: rgba(255, 69, 58, 0.22);
+  --vt-stop-fg: #ff6961;
+  --vt-stop-bg-hover: rgba(255, 69, 58, 0.32);
+  --vt-focus: 0 0 0 3px rgba(10, 132, 255, 0.55);
+  --vt-notice-bg: rgba(245, 245, 247, 0.94);
+  --vt-notice-fg: #1c1c1e;
+  --vt-ring: rgba(255, 69, 58, 0.38);
+  --vt-hover: rgba(255, 255, 255, 0.09);
+}
+
+/* …with the OS preference as the fallback before a sample exists. */
+@media (prefers-color-scheme: dark) {
+  :host(:not([data-theme="light"])) {
+    --vt-bg: rgba(38, 38, 42, 0.66);
+    --vt-bg-solid: #1c1c1e;
+    --vt-fg: #f5f5f7;
+    --vt-fg-soft: rgba(245, 245, 247, 0.6);
+    --vt-border: rgba(255, 255, 255, 0.12);
+    --vt-border-strong: rgba(255, 255, 255, 0.22);
+    --vt-hairline: rgba(255, 255, 255, 0.14);
+    --vt-shadow:
+      0 1px 2px rgba(0, 0, 0, 0.4),
+      0 8px 20px -6px rgba(0, 0, 0, 0.6),
+      0 16px 40px -16px rgba(0, 0, 0, 0.7);
+    --vt-bar: #f2f2f7;
+    --vt-bar-glow: rgba(255, 255, 255, 0.08);
+    --vt-stop-bg: rgba(255, 69, 58, 0.22);
+    --vt-stop-fg: #ff6961;
+    --vt-stop-bg-hover: rgba(255, 69, 58, 0.32);
+    --vt-focus: 0 0 0 3px rgba(10, 132, 255, 0.55);
+    --vt-notice-bg: rgba(245, 245, 247, 0.94);
+    --vt-notice-fg: #1c1c1e;
+    --vt-ring: rgba(255, 69, 58, 0.38);
+    --vt-hover: rgba(255, 255, 255, 0.09);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Shell — the frosted capsule. Its box never moves during the morph; only the
+   inner elements cross-fade, which keeps the 60fps promise intact.
+   -------------------------------------------------------------------------- */
+
+.vt-shell {
+  position: absolute;
+  top: 0;
+  right: 0;
+  /* An explicit content-box keeps the 96px width honest: the capsule sets its
+     own padding, and the JS dock() measures the real box either way. */
+  box-sizing: content-box;
+  width: var(--vt-idle);
+  height: var(--vt-height);
+  border-radius: var(--vt-radius);
+  background: var(--vt-bg);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  backdrop-filter: blur(16px) saturate(180%);
+  border: 1px solid var(--vt-border);
+  box-shadow: var(--vt-shadow), inset 0 1px 0 var(--vt-hairline);
+  overflow: hidden;
+  isolation: isolate;
+  pointer-events: auto;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transform: translateZ(0);
+  transition:
+    width var(--vt-morph),
+    opacity 180ms ease-out,
+    transform 220ms var(--vt-ease),
+    box-shadow 240ms var(--vt-ease),
+    background-color var(--vt-morph),
+    border-color var(--vt-morph);
+}
+
+/* Opaque fallback for browsers/surfaces that disable backdrop-filter
+   (e.g. when the page paints its own backdrop-root). */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .vt-shell {
+    background: var(--vt-bg-solid);
+  }
+}
+
+/* A hair-thin inner highlight, drawn as a ring so it survives the radius morph */
+.vt-shell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px var(--vt-border-strong);
+  opacity: 0.5;
+  transition: opacity var(--vt-morph);
+}
+
+:host([data-state="recording"]) .vt-shell,
+:host([data-state="finishing"]) .vt-shell {
+  width: var(--vt-capsule);
+}
+
+:host([data-state="recording"]) .vt-shell::after {
+  opacity: 0.18;
+  animation: vt-breathe 2.8s ease-in-out infinite;
+}
+
+:host(.vt-just-inserted) .vt-shell {
+  animation: vt-confirm 480ms var(--vt-ease);
+}
+
+/* --------------------------------------------------------------------------
+   Mic button — the idle circle, 32×32, hit area = whole pill
+   -------------------------------------------------------------------------- */
+
+.vt-mic {
+  position: absolute;
+  top: 0;
+  right: 0;
+  box-sizing: border-box;
+  width: var(--vt-idle);
+  height: var(--vt-height);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--vt-radius);
+  background: transparent;
+  color: var(--vt-fg);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  outline: none;
+  transition:
+    opacity 140ms ease-out,
+    transform 180ms var(--vt-ease),
+    color var(--vt-morph),
+    background-color 160ms ease-out;
+  will-change: opacity, transform;
+}
+
+.vt-mic:hover {
+  background: var(--vt-hover);
+}
+
+.vt-mic:active {
+  transform: scale(0.92);
+}
+
+.vt-mic:focus-visible {
+  box-shadow: var(--vt-focus);
+}
+
+:host([data-state="recording"]) .vt-mic,
+:host([data-state="finishing"]) .vt-mic {
+  opacity: 0;
+  transform: scale(0.55);
+  pointer-events: none;
+}
+
+.vt-glyph {
+  display: block;
+  pointer-events: none;
+}
+
+.vt-glyph-mic {
+  /* Optical alignment: the mic sits half a pixel high inside the circle. */
+  transform: translateY(-0.5px);
+  transition: transform 180ms var(--vt-ease);
+}
+
+/* --------------------------------------------------------------------------
+   Capsule — waveform + single stop button
+   -------------------------------------------------------------------------- */
+
+.vt-capsule {
+  position: absolute;
+  top: 0;
+  right: 0;
+  box-sizing: border-box;
+  width: var(--vt-capsule);
+  height: var(--vt-height);
+  padding: 0 6px 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--vt-gap);
+  opacity: 0;
+  transform: translateX(6px) scale(0.96);
+  pointer-events: none;
+  transition:
+    opacity 150ms ease-out,
+    transform 200ms var(--vt-ease);
+}
+
+:host([data-state="recording"]) .vt-capsule,
+:host([data-state="finishing"]) .vt-capsule {
+  opacity: 1;
+  transform: translateX(0) scale(1);
+  pointer-events: auto;
+  transition-delay: 60ms;
+}
+
+:host([data-state="finishing"]) .vt-capsule {
+  opacity: 0.55;
+}
+
+/* --------------------------------------------------------------------------
+   Waveform — seven bars, center-weighted, 3px dots at rest
+   -------------------------------------------------------------------------- */
+
+.vt-wave {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3.2px;
+  height: var(--vt-height);
+  width: 50px;
+  flex: 0 0 auto;
+}
+
+.vt-bar {
+  display: block;
+  width: 2.4px;
+  height: var(--h, var(--vt-bar-min));
+  min-height: var(--vt-bar-min);
+  max-height: var(--vt-bar-max);
+  border-radius: 99px;
+  background: var(--vt-bar);
+  box-shadow: 0 0 6px var(--vt-bar-glow);
+  transform-origin: center;
+  /* The JS writes --h every frame; no CSS transition may fight it. */
+  transition: height 70ms linear, background-color var(--vt-morph), opacity 160ms ease-out;
+  will-change: height;
+}
+
+/* A barely perceptible "listening" breath at rest — opacity only, so it can
+   never fight the heights that JS writes on every animation frame. */
+:host([data-state="recording"]) .vt-bar {
+  animation: vt-bar-life 2.4s ease-in-out infinite;
+  animation-delay: calc(var(--i) * 120ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :host([data-state="recording"]) .vt-bar {
+    animation: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Stop button — one control, a red accent, no send, no Enter
+   -------------------------------------------------------------------------- */
+
+.vt-stop {
+  position: relative;
+  box-sizing: border-box;
+  width: var(--vt-stop);
+  height: var(--vt-stop);
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: var(--vt-stop-bg);
+  color: var(--vt-stop-fg);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  outline: none;
+  transition:
+    background-color 160ms ease-out,
+    color 160ms ease-out,
+    transform 160ms var(--vt-ease),
+    box-shadow 200ms ease-out;
+}
+
+.vt-stop:hover {
+  background: var(--vt-stop-bg-hover);
+}
+
+.vt-stop:active {
+  transform: scale(0.9);
+}
+
+.vt-stop:focus-visible {
+  box-shadow: var(--vt-focus);
+}
+
+:host([data-state="recording"]) .vt-stop {
+  animation: vt-stop-ring 2.4s ease-out infinite;
+}
+
+.vt-stop .vt-glyph-stop {
+  transition: transform 160ms var(--vt-ease);
+}
+
+.vt-stop:hover .vt-glyph-stop {
+  transform: scale(1.08);
+}
+
+/* --------------------------------------------------------------------------
+   Notice — transient micro-copy, anchored under the pill
+   -------------------------------------------------------------------------- */
+
+.vt-notice {
+  position: absolute;
+  top: calc(var(--vt-height) + 8px);
+  right: 0;
+  box-sizing: border-box;
+  max-width: min(280px, calc(100vw - 24px));
+  padding: 7px 11px;
+  border-radius: 11px;
+  background: var(--vt-notice-bg);
+  color: var(--vt-notice-fg);
+  font: 500 11.5px/1.35 inherit;
+  letter-spacing: 0.005em;
+  white-space: normal;
+  box-shadow: 0 6px 20px -8px rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  transform: translateY(-4px) scale(0.98);
+  pointer-events: none;
+  transition:
+    opacity 180ms ease-out,
+    transform 220ms var(--vt-ease);
+}
+
+/* Fields near the bottom edge dock above the input, so the notice flips up. */
+/* A capsule docked above the field grows its notice downward? No: keep the
+   notice on the side with room. Above-docked pills have free space above, so
+   the notice also flips up; everything else drops below. */
+:host([data-dock="above"]) .vt-notice {
+  top: auto;
+  bottom: calc(var(--vt-height) + 8px);
+  transform: translateY(4px) scale(0.98);
+}
+
+.vt-notice.is-on {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+/*
+ * The phrase currently being heard, under the capsule. Silence and a dead
+ * engine look identical without it, which is exactly how a user ends up talking
+ * nine times without knowing nothing is being captured.
+ */
+.vt-live {
+  position: absolute;
+  top: calc(var(--vt-height) + 6px);
+  right: 4px;
+  width: min(340px, calc(100vw - 24px));
+  max-height: 116px;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--vt-notice-bg);
+  color: var(--vt-notice-fg);
+  font: 500 11.5px/1.4 inherit;
+  letter-spacing: 0.005em;
+  /* Wrap, and grow upward to a cap. Truncating a paragraph mid-dictation made
+     it look like the extension had lost the text. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  scrollbar-width: none;
+  opacity: 0;
+  transform: translateY(-3px);
+  transition: opacity 140ms ease, transform 140ms ease;
+  pointer-events: none;
+}
+
+.vt-live::-webkit-scrollbar { width: 0; height: 0; }
+
+.vt-live.is-on { opacity: 1; transform: translateY(0); }
+
+:host([data-dock="above"]) .vt-live {
+  top: auto;
+  bottom: calc(var(--vt-height) + 6px);
+  transform: translateY(3px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vt-live { transition: none; }
+}
+
+/* Screen-reader-only status text (never visually rendered). */
+.vt-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+   Keyframes
+   -------------------------------------------------------------------------- */
+
+@keyframes vt-breathe {
+  0%, 100% { opacity: 0.18; }
+  50% { opacity: 0.4; }
+}
+
+@keyframes vt-confirm {
+  0% { transform: scale(1); }
+  36% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+
+@keyframes vt-bar-life {
+  0%, 100% { opacity: 0.62; }
+  50% { opacity: 1; }
+}
+
+@keyframes vt-stop-ring {
+  0% { box-shadow: 0 0 0 0 var(--vt-ring); }
+  55% { box-shadow: 0 0 0 5px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+
+/* --------------------------------------------------------------------------
+   Interaction states
+   -------------------------------------------------------------------------- */
+
+/* Hide the whole affordance when the host says so — the pill fades and
+   shrinks back toward its docked corner instead of blinking out. */
+:host([aria-hidden="true"]) .vt-shell {
+  opacity: 0;
+  transform: scale(0.9) translateY(2px);
+  pointer-events: none;
+}
+
+/* --------------------------------------------------------------------------
+   Accessibility & motion preferences
+   -------------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .vt-shell,
+  .vt-mic,
+  .vt-capsule,
+  .vt-stop,
+  .vt-notice,
+  .vt-bar {
+    transition-duration: 1ms !important;
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+  }
+  :host([data-state="recording"]) .vt-stop,
+  :host([data-state="recording"]) .vt-shell::after {
+    animation: none !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :host {
+    --vt-border: rgba(0, 0, 0, 0.35);
+    --vt-border-strong: rgba(0, 0, 0, 0.5);
+    --vt-shadow: 0 2px 4px rgba(0, 0, 0, 0.18), 0 10px 28px -8px rgba(0, 0, 0, 0.3);
+  }
+  :host([data-theme="dark"]) {
+    --vt-border: rgba(255, 255, 255, 0.45);
+    --vt-border-strong: rgba(255, 255, 255, 0.62);
+    --vt-shadow: 0 2px 4px rgba(0, 0, 0, 0.5), 0 12px 32px -10px rgba(0, 0, 0, 0.8);
+  }
+  /* Opaque surfaces only: no frost that could lower legibility. */
+  .vt-shell {
+    background: var(--vt-bg-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VoiceType</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --fg: #1c1c1e;
+      --fg-soft: #6e6e73;
+      --line: rgba(0, 0, 0, 0.08);
+      --field: rgba(120, 120, 128, 0.12);
+      --accent: #0a84ff;
+      --pill: rgba(120, 120, 128, 0.14);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #1c1c1e;
+        --fg: #f5f5f7;
+        --fg-soft: #98989d;
+        --line: rgba(255, 255, 255, 0.1);
+        --field: rgba(120, 120, 128, 0.26);
+        --accent: #0a84ff;
+        --pill: rgba(120, 120, 128, 0.3);
+      }
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      width: 320px;
+      background: var(--bg);
+      color: var(--fg);
+      font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text",
+        "Segoe UI Variable Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      padding: 18px 18px 14px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .mark {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: linear-gradient(180deg, #3a7bff 0%, #0a5fd8 100%);
+      display: grid;
+      place-items: center;
+      color: #fff;
+      box-shadow: 0 2px 6px rgba(10, 95, 216, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+      flex: 0 0 auto;
+    }
+
+    .mark svg { display: block; }
+
+    h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 650;
+      letter-spacing: -0.015em;
+    }
+
+    .tagline {
+      margin: 1px 0 0;
+      font-size: 11.5px;
+      color: var(--fg-soft);
+      letter-spacing: -0.005em;
+    }
+
+    .section-label {
+      display: block;
+      margin: 0 0 6px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--fg-soft);
+    }
+
+    .select-wrap {
+      position: relative;
+    }
+
+    select {
+      appearance: none;
+      -webkit-appearance: none;
+      width: 100%;
+      height: 34px;
+      padding: 0 30px 0 11px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--field);
+      color: var(--fg);
+      font: inherit;
+      font-size: 13px;
+      cursor: pointer;
+      outline: none;
+      transition: border-color 140ms ease, box-shadow 140ms ease;
+    }
+
+    select:hover { border-color: rgba(120, 120, 128, 0.45); }
+
+    select:focus-visible {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.25);
+    }
+
+    .select-wrap::after {
+      content: "";
+      position: absolute;
+      right: 12px;
+      top: 50%;
+      width: 7px;
+      height: 7px;
+      border-right: 1.5px solid var(--fg-soft);
+      border-bottom: 1.5px solid var(--fg-soft);
+      transform: translateY(-70%) rotate(45deg);
+      pointer-events: none;
+    }
+
+    .hint {
+      margin: 7px 0 0;
+      font-size: 11.5px;
+      color: var(--fg-soft);
+      letter-spacing: -0.005em;
+      min-height: 16px;
+    }
+
+    hr {
+      border: 0;
+      border-top: 1px solid var(--line);
+      margin: 14px 0 12px;
+    }
+
+    .steps {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 5px;
+    }
+
+    .steps li {
+      display: flex;
+      gap: 7px;
+      font-size: 11.5px;
+      color: var(--fg-soft);
+      letter-spacing: -0.005em;
+    }
+
+    .steps b {
+      color: var(--fg);
+      font-weight: 600;
+    }
+
+    .status {
+      margin: 12px 0 0;
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: var(--pill);
+      font-size: 11.5px;
+      color: var(--fg-soft);
+      display: none;
+    }
+
+    .status.is-on { display: block; }
+
+    footer {
+      margin-top: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 10.5px;
+      color: var(--fg-soft);
+      letter-spacing: 0.005em;
+    }
+
+    /* The promise is the message; the version is metadata. Let the message
+       wrap and keep the version on one line. */
+    footer span:first-child {
+      flex: 1 1 auto;
+      min-width: 0;
+      line-height: 1.35;
+    }
+
+    .diagnose {
+    width: 100%;
+    margin: 14px 0 0;
+    padding: 9px 12px;
+    font: inherit;
+    font-size: 12.5px;
+    color: #1d1d1f;
+    background: rgba(120, 120, 128, 0.10);
+    border: 1px solid rgba(120, 120, 128, 0.18);
+    border-radius: 9px;
+    cursor: pointer;
+    transition: background 160ms ease;
+  }
+  .diagnose:hover { background: rgba(120, 120, 128, 0.16); }
+  .diagnose:active { background: rgba(120, 120, 128, 0.22); }
+
+  .report {
+    margin-top: 10px;
+    padding: 10px 12px;
+    font-size: 12px;
+    line-height: 1.5;
+    border-radius: 9px;
+    background: rgba(120, 120, 128, 0.08);
+  }
+  .report[hidden] { display: none; }
+
+  #open-test {
+    color: #0071e3;
+    text-decoration: none;
+  }
+  #open-test:hover { text-decoration: underline; }
+  .report .row { display: flex; gap: 7px; align-items: baseline; }
+  .report .row + .row { margin-top: 5px; }
+  .report .flag { flex: 0 0 auto; font-weight: 600; }
+  .report .ok { color: #1a7f37; }
+  .report .bad { color: #c0392b; }
+  .report .warn { color: #9a6700; }
+  .report .install {
+    margin-left: auto;
+    padding: 4px 9px;
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: #fff;
+    background: #0071e3;
+    border: 0;
+    border-radius: 7px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .report .install:disabled { background: var(--muted, #6e6e73); cursor: default; }
+
+  .report .steps-inline {
+    margin: 6px 0 0;
+    padding-left: 18px;
+    color: #3a3a3c;
+  }
+  .report .steps-inline li + li { margin-top: 4px; }
+  .report .steps-inline code { font-size: 11px; }
+
+  .report .advice {
+    margin-top: 9px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(120, 120, 128, 0.16);
+    color: #3a3a3c;
+  }
+
+  footer span:last-child {
+      flex: 0 0 auto;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+           stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="9" y="2.6" width="6" height="11" rx="3"></rect>
+        <path d="M5.6 11.2a6.4 6.4 0 0 0 12.8 0"></path>
+        <path d="M12 17.6v3.2"></path>
+        <path d="M8.8 20.8h6.4"></path>
+      </svg>
+    </div>
+    <div>
+      <h1>VoiceType</h1>
+      <p class="tagline">Dictate into any text field.</p>
+    </div>
+  </header>
+
+  <label class="section-label" for="language">Dictation language</label>
+  <div class="select-wrap">
+    <select id="language" aria-describedby="language-hint">
+      <option value="auto">Auto — Browser Default</option>
+      <option value="en-US">English (United States)</option>
+      <option value="en-GB">English (United Kingdom)</option>
+      <option value="nl-NL">Nederlands (Nederland)</option>
+      <option value="de-DE">Deutsch (Deutschland)</option>
+      <option value="fr-FR">Français (France)</option>
+      <option value="es-ES">Español (España)</option>
+      <option value="it-IT">Italiano (Italia)</option>
+      <option value="pt-BR">Português (Brasil)</option>
+      <option value="pt-PT">Português (Portugal)</option>
+      <option value="sv-SE">Svenska (Sverige)</option>
+      <option value="da-DK">Dansk (Danmark)</option>
+      <option value="nb-NO">Norsk Bokmål (Norge)</option>
+      <option value="fi-FI">Suomi (Suomi)</option>
+      <option value="pl-PL">Polski (Polska)</option>
+      <option value="cs-CZ">Čeština (Česko)</option>
+      <option value="tr-TR">Türkçe (Türkiye)</option>
+      <option value="ru-RU">Русский (Россия)</option>
+      <option value="uk-UA">Українська (Україна)</option>
+      <option value="ar-SA">العربية (السعودية)</option>
+      <option value="hi-IN">हिन्दी (भारत)</option>
+      <option value="ja-JP">日本語 (日本)</option>
+      <option value="ko-KR">한국어 (대한민국)</option>
+      <option value="zh-CN">中文 (简体)</option>
+      <option value="zh-TW">中文 (繁體)</option>
+    </select>
+  </div>
+  <p class="hint" id="language-hint">Auto follows Chrome’s own speech language.</p>
+
+  <hr>
+
+  <ol class="steps">
+    <li><b>1.</b> Click into any chat box or text field.</li>
+    <li><b>2.</b> Tap the mic that appears in its corner.</li>
+    <li><b>3.</b> Tap stop — the text lands at your cursor.</li>
+  </ol>
+
+  <button class="diagnose" id="diagnose" type="button">Check my setup</button>
+  <div class="report" id="report" role="status" aria-live="polite" hidden></div>
+  <p class="hint"><a href="#" id="open-test">Run the full speech test &rarr;</a></p>
+
+  <p class="status" id="status" role="status" aria-live="polite"></p>
+
+  <footer>
+    <span>Private by design — audio stays in Chrome.</span>
+    <span id="version"></span>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>
